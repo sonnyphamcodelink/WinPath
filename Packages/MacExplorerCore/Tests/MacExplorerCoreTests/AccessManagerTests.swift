@@ -139,6 +139,74 @@ final class AccessManagerTests: XCTestCase {
         XCTAssertFalse(reloadedAfterRemove.hasAccess(to: projects))
     }
 
+    func testBeginAccessUsesExactBookmarkResolvedURL() throws {
+        // Use a non-standardized URL so any `.standardizedFileURL` derivation is observable.
+        let unstandardizedResolvedURL = URL(fileURLWithPath: "/Users/alice/sub/../Projects", isDirectory: true)
+        XCTAssertNotEqual(
+            unstandardizedResolvedURL.absoluteString,
+            unstandardizedResolvedURL.standardizedFileURL.absoluteString
+        )
+
+        let encoder: SandboxedAccessManager.BookmarkEncoder = { _ in
+            Data("bookmark-token".utf8)
+        }
+        let resolver: SandboxedAccessManager.BookmarkResolver = { _ in
+            (unstandardizedResolvedURL, false)
+        }
+
+        let startedURLs = LockedURLArray()
+        let stoppedURLs = LockedURLArray()
+
+        let manager = SandboxedAccessManager(
+            userDefaults: userDefaults,
+            bookmarkEncoder: encoder,
+            bookmarkResolver: resolver,
+            startAccessing: { url in
+                startedURLs.append(url)
+                return true
+            },
+            stopAccessing: { url in
+                stoppedURLs.append(url)
+            }
+        )
+
+        let inputURL = URL(fileURLWithPath: "/Users/alice/Projects", isDirectory: true)
+        let nestedFile = URL(fileURLWithPath: "/Users/alice/Projects/app/main.swift")
+        try manager.storeBookmark(for: inputURL)
+
+        do {
+            let scope = manager.beginAccess(to: nestedFile)
+            XCTAssertNotNil(scope)
+        }
+
+        XCTAssertEqual(startedURLs.values.map(\.absoluteString), [unstandardizedResolvedURL.absoluteString])
+        XCTAssertEqual(stoppedURLs.values.map(\.absoluteString), [unstandardizedResolvedURL.absoluteString])
+
+        // Also verify after reloading from UserDefaults (loadStoredBookmarksLocked path)
+        let reloadedStarted = LockedURLArray()
+        let reloadedStopped = LockedURLArray()
+        let reloaded = SandboxedAccessManager(
+            userDefaults: userDefaults,
+            bookmarkEncoder: encoder,
+            bookmarkResolver: resolver,
+            startAccessing: { url in
+                reloadedStarted.append(url)
+                return true
+            },
+            stopAccessing: { url in
+                reloadedStopped.append(url)
+            }
+        )
+
+        do {
+            let scope = reloaded.beginAccess(to: nestedFile)
+            XCTAssertNotNil(scope)
+        }
+
+        XCTAssertEqual(reloadedStarted.values.map(\.absoluteString), [unstandardizedResolvedURL.absoluteString])
+        XCTAssertEqual(reloadedStopped.values.map(\.absoluteString), [unstandardizedResolvedURL.absoluteString])
+    }
+
     func testDirectAccessManagerAllowsEverything() throws {
         let direct = DirectAccessManager()
         XCTAssertFalse(direct.isSandboxed)
@@ -166,6 +234,23 @@ private final class LockedCounter: @unchecked Sendable {
     func increment() {
         lock.lock()
         _value += 1
+        lock.unlock()
+    }
+}
+
+private final class LockedURLArray: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _values: [URL] = []
+
+    var values: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _values
+    }
+
+    func append(_ url: URL) {
+        lock.lock()
+        _values.append(url)
         lock.unlock()
     }
 }

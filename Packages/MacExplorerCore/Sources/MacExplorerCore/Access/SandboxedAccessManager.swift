@@ -75,13 +75,12 @@ public final class SandboxedAccessManager: AccessManager, @unchecked Sendable {
     }
 
     public func storeBookmark(for url: URL) throws {
-        let standardized = url.standardizedFileURL
-        let data = try bookmarkEncoder(standardized)
+        let data = try bookmarkEncoder(url)
         let resolvedURL: URL
         if let resolved = try? bookmarkResolver(data) {
-            resolvedURL = resolved.url.standardizedFileURL
+            resolvedURL = resolved.url
         } else {
-            resolvedURL = standardized
+            resolvedURL = url
         }
 
         let canonicalKey = Self.canonicalPath(for: resolvedURL)
@@ -151,7 +150,7 @@ public final class SandboxedAccessManager: AccessManager, @unchecked Sendable {
             guard let resolved = try? bookmarkResolver(data) else {
                 continue
             }
-            let resolvedURL = resolved.url.standardizedFileURL
+            let resolvedURL = resolved.url
             let canonicalKey = Self.canonicalPath(for: resolvedURL)
             loaded[canonicalKey] = resolvedURL
 
