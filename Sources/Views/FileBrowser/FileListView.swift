@@ -418,7 +418,9 @@ struct FileListView: NSViewRepresentable {
             tableView.scrollRowToVisible(row)
             tableView.layoutSubtreeIfNeeded()
 
-            guard let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: true) as? FileNameCellView else {
+            let nameColumn = tableView.column(withIdentifier: ColumnID.name)
+            guard nameColumn >= 0,
+                  let cell = tableView.view(atColumn: nameColumn, row: row, makeIfNecessary: true) as? FileNameCellView else {
                 return
             }
 

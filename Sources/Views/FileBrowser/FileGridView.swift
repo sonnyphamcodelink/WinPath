@@ -334,7 +334,10 @@ struct FileGridView: NSViewRepresentable {
                 parent.selection = [item.url.standardizedFileURL]
             }
 
-            collectionView.scrollToItems(at: [indexPath], scrollPosition: .nearestHorizontalEdge)
+            collectionView.scrollToItems(
+                at: [indexPath],
+                scrollPosition: [.nearestVerticalEdge, .nearestHorizontalEdge]
+            )
             collectionView.layoutSubtreeIfNeeded()
 
             guard let gridItem = collectionView.item(at: indexPath) as? FileGridItemView else {

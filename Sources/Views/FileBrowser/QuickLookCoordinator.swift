@@ -75,4 +75,45 @@ final class QuickLookCoordinator: NSObject, QLPreviewPanelDataSource, QLPreviewP
         }
         return url.map { $0 as NSURL }
     }
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard let event, event.type == .keyDown else {
+            return false
+        }
+
+        let keyCode = event.keyCode
+        let modifiers = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.numericPad, .function, .capsLock])
+
+        // Space or Escape closes the Quick Look panel
+        if (keyCode == 49 || keyCode == 53) && modifiers.isEmpty {
+            let panelBox = UncheckedBox(value: panel)
+            MainActor.assumeIsolated {
+                panelBox.value?.orderOut(nil)
+            }
+            return true
+        }
+
+        // Forward arrow key navigation to the main window's active file view
+        if keyCode == 123 || keyCode == 124 || keyCode == 125 || keyCode == 126 {
+            let panelBox = UncheckedBox(value: panel)
+            let eventBox = UncheckedBox(value: event)
+            return MainActor.assumeIsolated {
+                let targetWindow = NSApp.mainWindow
+                    ?? NSApp.windows.first(where: { $0 !== panelBox.value && $0.isVisible })
+                guard let responder = targetWindow?.firstResponder else {
+                    return false
+                }
+                responder.keyDown(with: eventBox.value)
+                return true
+            }
+        }
+
+        return false
+    }
+}
+
+private struct UncheckedBox<T>: @unchecked Sendable {
+    let value: T
 }
