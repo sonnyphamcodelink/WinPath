@@ -1,0 +1,15 @@
+# Xcode & SwiftPM
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserdata/
+*.xcworkspace/xcuserdata/
+MacExplorer.xcodeproj/
+build/
+
+# Superpowers scratch & worktrees
+.superpowers/
+.worktrees/
+
+# macOS
+.DS_Store
