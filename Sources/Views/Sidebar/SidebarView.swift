@@ -10,6 +10,7 @@ struct SidebarView: View {
     let onToggleTag: (FinderTag) -> Void
     let onRequestSandboxAccess: (URL) -> Void
     var hasAccess: ((URL) -> Bool)? = nil
+    var accessRevision: Int = 0
 
     private var iCloudDriveURL: URL? {
         let candidate = FileManager.default.homeDirectoryForCurrentUser
@@ -80,7 +81,9 @@ struct SidebarView: View {
                     sidebarStore: sidebarStore,
                     currentURL: currentURL,
                     onNavigate: onNavigate,
-                    onRequestSandboxAccess: onRequestSandboxAccess
+                    onRequestSandboxAccess: onRequestSandboxAccess,
+                    hasAccess: hasAccess,
+                    accessRevision: accessRevision
                 )
                 .listRowInsets(EdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2))
             }
@@ -134,6 +137,7 @@ struct SidebarView: View {
     }
 
     private func isLocked(_ url: URL) -> Bool {
+        _ = accessRevision
         if let hasAccess {
             return !hasAccess(url)
         }

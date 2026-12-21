@@ -15,6 +15,7 @@ struct MainWindowView: View {
     @State private var isEditingAddressBar: Bool = false
     @State private var isQuickFilterVisible: Bool = false
     @State private var operationProgress: OperationProgressSummary? = nil
+    @State private var accessRevision: Int = 0
     @FocusState private var isQuickFilterFocused: Bool
 
     private let fileOperations = FileOperationService()
@@ -59,7 +60,8 @@ struct MainWindowView: View {
                 },
                 hasAccess: { url in
                     accessManager.hasAccess(to: url)
-                }
+                },
+                accessRevision: accessRevision
             )
             .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 320)
         } detail: {
@@ -501,6 +503,12 @@ struct MainWindowView: View {
         if panel.runModal() == .OK, let chosenURL = panel.url {
             do {
                 try accessManager.storeBookmark(for: chosenURL)
+                sidebarStore.treeRoots = sidebarStore.treeRoots.map { root in
+                    var updated = root
+                    updated.isLocked = !accessManager.hasAccess(to: root.url)
+                    return updated
+                }
+                accessRevision &+= 1
                 paneState.navigate(to: chosenURL)
             } catch {
                 NSSound.beep()

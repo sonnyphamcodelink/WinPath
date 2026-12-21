@@ -7,6 +7,8 @@ struct FolderTreeView: View {
     let currentURL: URL
     let onNavigate: (URL) -> Void
     let onRequestSandboxAccess: (URL) -> Void
+    var hasAccess: ((URL) -> Bool)? = nil
+    var accessRevision: Int = 0
 
     private var roots: [FolderTreeNode] {
         var combined = sidebarStore.treeRoots
@@ -15,11 +17,12 @@ struct FolderTreeView: View {
         for location in sidebarStore.locations {
             let standardized = location.url.standardizedFileURL
             if !existingURLs.contains(standardized) {
+                let locked = hasAccess.map { !$0(standardized) } ?? false
                 combined.append(
                     FolderTreeNode(
                         url: standardized,
                         name: location.name,
-                        isLocked: false,
+                        isLocked: locked,
                         children: nil
                     )
                 )
@@ -37,7 +40,9 @@ struct FolderTreeView: View {
                     sidebarStore: sidebarStore,
                     currentURL: currentURL,
                     onNavigate: onNavigate,
-                    onRequestSandboxAccess: onRequestSandboxAccess
+                    onRequestSandboxAccess: onRequestSandboxAccess,
+                    hasAccess: hasAccess,
+                    accessRevision: accessRevision
                 )
             }
         }
@@ -51,10 +56,12 @@ private struct FolderTreeRow: View {
     let currentURL: URL
     let onNavigate: (URL) -> Void
     let onRequestSandboxAccess: (URL) -> Void
+    let hasAccess: ((URL) -> Bool)?
+    let accessRevision: Int
 
     @State private var isExpanded: Bool = false
     @State private var loadedChildren: [FolderTreeNode]? = nil
-    @State private var isLocked: Bool = false
+    @State private var permissionDeniedAtRevision: Int? = nil
     @State private var isHovering: Bool = false
 
     private var isSelected: Bool {
@@ -62,7 +69,13 @@ private struct FolderTreeRow: View {
     }
 
     private var effectiveLocked: Bool {
-        node.isLocked || isLocked
+        if let hasAccess {
+            if !hasAccess(node.url) {
+                return true
+            }
+            return permissionDeniedAtRevision == accessRevision
+        }
+        return node.isLocked || permissionDeniedAtRevision == accessRevision
     }
 
     var body: some View {
@@ -138,13 +151,25 @@ private struct FolderTreeRow: View {
                         sidebarStore: sidebarStore,
                         currentURL: currentURL,
                         onNavigate: onNavigate,
-                        onRequestSandboxAccess: onRequestSandboxAccess
+                        onRequestSandboxAccess: onRequestSandboxAccess,
+                        hasAccess: hasAccess,
+                        accessRevision: accessRevision
                     )
                 }
             }
         }
-        .onAppear {
-            isLocked = node.isLocked
+        .onChange(of: accessRevision) { _, _ in
+            permissionDeniedAtRevision = nil
+            if isExpanded {
+                let result = sidebarStore.loadChildren(of: node.url)
+                if result.isLocked {
+                    permissionDeniedAtRevision = accessRevision
+                    loadedChildren = nil
+                    isExpanded = false
+                } else {
+                    loadedChildren = result.children
+                }
+            }
         }
     }
 
@@ -178,8 +203,15 @@ private struct FolderTreeRow: View {
         // Lazy load children without ever prompting for sandbox access on expand
         if loadedChildren == nil {
             let result = sidebarStore.loadChildren(of: node.url)
+            if result.isLocked {
+                permissionDeniedAtRevision = accessRevision
+                // Do not cache empty children when locked so expanding retries after access is granted
+                loadedChildren = nil
+                isExpanded = false
+                return
+            }
+            permissionDeniedAtRevision = nil
             loadedChildren = result.children
-            isLocked = result.isLocked
         }
         isExpanded = true
     }
