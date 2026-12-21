@@ -421,7 +421,7 @@ private struct SystemIntegrationSettingsTab: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        panel.directoryURL = BuildFlavor.realUserHomeDirectoryURL
 
         if panel.runModal() == .OK {
             for url in panel.urls {

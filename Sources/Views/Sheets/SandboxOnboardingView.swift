@@ -8,7 +8,7 @@ struct SandboxOnboardingView: View {
     let onDismiss: () -> Void
 
     private var homePath: String {
-        FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
+        BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
     }
 
     var body: some View {

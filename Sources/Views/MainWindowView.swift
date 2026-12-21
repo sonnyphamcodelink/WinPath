@@ -57,17 +57,32 @@ struct MainWindowView: View {
             if visible {
                 DispatchQueue.main.async {
                     isQuickFilterFocused = true
+                    sharedState.refreshTextEditingState()
                 }
             } else {
                 viewModel.paneState.quickFilter = ""
                 isQuickFilterFocused = false
+                DispatchQueue.main.async {
+                    sharedState.refreshTextEditingState()
+                }
             }
         }
         .onChange(of: viewModel.quickFilterFocusNonce) { _, _ in
             if viewModel.isQuickFilterVisible {
                 DispatchQueue.main.async {
                     isQuickFilterFocused = true
+                    sharedState.refreshTextEditingState()
                 }
+            }
+        }
+        .onChange(of: viewModel.isEditingAddressBar) { _, _ in
+            DispatchQueue.main.async {
+                sharedState.refreshTextEditingState()
+            }
+        }
+        .onChange(of: isQuickFilterFocused) { _, _ in
+            DispatchQueue.main.async {
+                sharedState.refreshTextEditingState()
             }
         }
         .onChange(of: sharedState.preferences.foldersOnTop) { _, newValue in

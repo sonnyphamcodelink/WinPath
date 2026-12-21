@@ -6,12 +6,37 @@ import SwiftUI
 
 // MARK: - Shared App State (across Main Windows & Settings)
 
+private final class NotificationObserverBag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: [NSObjectProtocol] = []
+
+    func add(_ token: NSObjectProtocol) {
+        lock.lock()
+        defer { lock.unlock() }
+        tokens.append(token)
+    }
+
+    deinit {
+        lock.lock()
+        let current = tokens
+        tokens.removeAll()
+        lock.unlock()
+        for token in current {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class SharedAppState {
     let preferences: AppPreferences
     let accessManager: AccessManager
     var accessRevision: Int = 0
+    private(set) var isEditingText: Bool = false
+    private(set) var isEditingEditableText: Bool = false
+
+    private let observerBag = NotificationObserverBag()
 
     init(
         preferences: AppPreferences = AppPreferences(),
@@ -19,10 +44,59 @@ final class SharedAppState {
     ) {
         self.preferences = preferences
         self.accessManager = accessManager
+        startObservingTextFocus()
     }
 
     func notifyAccessChanged() {
         accessRevision &+= 1
+    }
+
+    func refreshTextEditingState() {
+        let textView = NSApp.keyWindow?.firstResponder as? NSTextView
+        let isText = textView != nil
+        let isEditable = textView?.isEditable == true
+        if isEditingText != isText {
+            isEditingText = isText
+        }
+        if isEditingEditableText != isEditable {
+            isEditingEditableText = isEditable
+        }
+    }
+
+    private func startObservingTextFocus() {
+        let center = NotificationCenter.default
+
+        let beginToken = center.addObserver(
+            forName: NSText.didBeginEditingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isEditingText = true
+                self.isEditingEditableText = true
+            }
+        }
+        observerBag.add(beginToken)
+
+        let refreshNames: [Notification.Name] = [
+            NSText.didEndEditingNotification,
+            NSTextView.didChangeSelectionNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification
+        ]
+        for name in refreshNames {
+            let token = center.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshTextEditingState()
+                }
+            }
+            observerBag.add(token)
+        }
     }
 }
 
@@ -91,7 +165,7 @@ final class ExplorerViewModel {
 
         let prefs = sharedState.preferences
         let manager = sharedState.accessManager
-        let homeURL = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        let homeURL = BuildFlavor.realUserHomeDirectoryURL
 
         let initialURL: URL
         if manager.isSandboxed {
@@ -319,7 +393,7 @@ final class ExplorerViewModel {
 
     func grantHomeFolderFromOnboarding() {
         sandboxOnboardingError = nil
-        let homeURL = FileManager.default.homeDirectoryForCurrentUser
+        let homeURL = BuildFlavor.realUserHomeDirectoryURL
         presentFolderAccessPanel(
             title: "Grant Access to Home Folder",
             message: "Click \"Grant Access\" to allow MacExplorer to browse your Home folder and its subfolders.",
@@ -341,7 +415,7 @@ final class ExplorerViewModel {
         presentFolderAccessPanel(
             title: "Choose Folder to Authorize",
             message: "Select one or more folders that MacExplorer can access.",
-            directoryURL: FileManager.default.homeDirectoryForCurrentUser,
+            directoryURL: BuildFlavor.realUserHomeDirectoryURL,
             allowsMultipleSelection: true,
             onGranted: { [weak self] urls in
                 guard let self, let first = urls.first else { return }
@@ -463,7 +537,10 @@ final class ExplorerViewModel {
 
         let targetCheckURL: URL
         if urls.count == 1 && openIfSingleDirectory {
-            let resolution = PathResolver.resolve(first.path(percentEncoded: false), relativeTo: nil)
+            let scopes = beginAccessScopes(for: [first])
+            let resolution = withExtendedLifetime(scopes) {
+                PathResolver.resolve(first.path(percentEncoded: false), relativeTo: nil)
+            }
             if case let .directory(dirURL) = resolution {
                 targetCheckURL = dirURL
             } else {
@@ -488,7 +565,10 @@ final class ExplorerViewModel {
         guard let first = urls.first else { return }
 
         if urls.count == 1, openIfSingleDirectory {
-            let resolution = PathResolver.resolve(first.path(percentEncoded: false), relativeTo: nil)
+            let scopes = beginAccessScopes(for: [first])
+            let resolution = withExtendedLifetime(scopes) {
+                PathResolver.resolve(first.path(percentEncoded: false), relativeTo: nil)
+            }
             if case let .directory(dirURL) = resolution {
                 paneState.navigate(to: dirURL)
                 return
@@ -755,27 +835,53 @@ final class ExplorerViewModel {
             initialSummary: OperationProgressSummary(
                 title: "Compressing…",
                 detail: archiveURL.lastPathComponent,
-                fractionCompleted: nil,
+                fractionCompleted: 0,
                 canCancel: true
             )
-        ) { [weak self] _ in
+        ) { [weak self] operationID in
             guard let self else { return }
             let scopes = self.beginAccessScopes(for: urls + [destDir])
             defer { _ = scopes }
 
+            let onProgress: @Sendable (OperationProgress) -> Void = { [weak self] progress in
+                let fraction = progress.totalItems > 0
+                    ? Double(progress.completedItems) / Double(progress.totalItems)
+                    : nil
+                let summary = OperationProgressSummary(
+                    title: "Compressing…",
+                    detail: progress.currentItemName,
+                    fractionCompleted: fraction,
+                    canCancel: true
+                )
+                Task { @MainActor [weak self] in
+                    self?.updateTrackedProgress(summary, for: operationID)
+                }
+            }
+
             do {
-                let createdArchive = try await Task.detached(priority: .userInitiated) {
+                let worker = Task.detached(priority: .userInitiated) {
                     if Task.isCancelled {
                         throw FileOperationError.cancelled
                     }
-                    return try ZipArchiver.compress(items: urls, to: archiveURL)
-                }.value
-
-                if !Task.isCancelled {
-                    self.undoHistory.record(.create(created: createdArchive))
-                    self.paneState.refresh()
-                    self.paneState.selection = [createdArchive.standardizedFileURL]
+                    return try ZipArchiver.compress(items: urls, to: archiveURL, progress: onProgress)
                 }
+
+                let createdArchive = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+
+                if Task.isCancelled {
+                    try? FileManager.default.removeItem(at: createdArchive)
+                    try? FileManager.default.removeItem(at: archiveURL)
+                    self.paneState.refresh()
+                    return
+                }
+
+                self.undoHistory.record(.create(created: createdArchive))
+                self.paneState.refresh()
+                self.paneState.selection = [createdArchive.standardizedFileURL]
             } catch FileOperationError.cancelled {
                 try? FileManager.default.removeItem(at: archiveURL)
                 self.paneState.refresh()
@@ -1066,6 +1172,11 @@ final class ExplorerViewModel {
         initialSummary: OperationProgressSummary,
         work: @escaping @MainActor (UUID) async -> Void
     ) {
+        guard activeOperationTask == nil else {
+            reportError("Another file operation is already in progress. Wait for it to finish or cancel it first.")
+            return
+        }
+
         let operationID = UUID()
         activeOperationID = operationID
         pendingProgressSummary = initialSummary
@@ -1109,6 +1220,11 @@ final class ExplorerViewModel {
             if Task.isCancelled {
                 continuation.resume(returning: ConflictDecision(action: .skip, applyToAll: true))
                 return
+            }
+            if let staleContinuation = self.conflictContinuation {
+                self.conflictContinuation = nil
+                self.pendingConflict = nil
+                staleContinuation.resume(returning: ConflictDecision(action: .skip, applyToAll: true))
             }
             self.conflictContinuation = continuation
             self.pendingConflict = ConflictPrompt(sourceURL: source, destinationURL: destination)

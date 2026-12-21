@@ -269,9 +269,14 @@ struct GetInfoSheetView: View {
 
         let targetURL = item.url.standardizedFileURL
         let manager = accessManager
-        let result = await Task.detached(priority: .utility) {
+        let worker = Task.detached(priority: .utility) {
             FolderSizeCalculator.calculate(for: targetURL, accessManager: manager)
-        }.value
+        }
+        let result = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
 
         guard !Task.isCancelled else { return }
         computedFolderStats = result

@@ -134,6 +134,26 @@ final class ZipArchiverTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: extractDir.appendingPathComponent("WithSymlinks/broken-link").path))
     }
 
+    func testCompressRespectsTaskCancellation() async throws {
+        let fm = FileManager.default
+        let file = tempRoot.appendingPathComponent("cancel.txt")
+        try Data("payload".utf8).write(to: file)
+        let archiveURL = tempRoot.appendingPathComponent("cancel.zip")
+
+        let task = Task.detached {
+            try ZipArchiver.compress(items: [file], to: archiveURL)
+        }
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            XCTFail("Expected FileOperationError.cancelled when task is cancelled")
+        } catch let error as FileOperationError {
+            XCTAssertEqual(error, .cancelled)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: archiveURL.path))
+    }
+
     private func runUnzip(_ arguments: [String]) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")

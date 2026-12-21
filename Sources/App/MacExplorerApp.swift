@@ -13,7 +13,7 @@ struct MacExplorerApp: App {
         }
         .handlesExternalEvents(matching: [])
         .commands {
-            ExplorerCommands()
+            ExplorerCommands(sharedState: sharedState)
         }
 
         Settings {
@@ -23,9 +23,13 @@ struct MacExplorerApp: App {
 }
 
 private struct ExplorerCommands: Commands {
+    let sharedState: SharedAppState
     @FocusedValue(\.explorerViewModel) private var viewModel
 
     var body: some Commands {
+        let isTextActive = sharedState.isEditingText
+        let isEditableTextActive = sharedState.isEditingEditableText
+
         // MARK: File Menu Additions
         CommandGroup(after: .newItem) {
             Button("New Folder") {
@@ -54,14 +58,14 @@ private struct ExplorerCommands: Commands {
             Divider()
 
             Button("Move to Trash") {
-                if isEditingTextField {
-                    NSApp.sendAction(#selector(NSText.delete(_:)), to: nil, from: nil)
+                if let textView = activeTextView, textView.isEditable {
+                    NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil)
                 } else {
                     viewModel?.trashSelectedItems()
                 }
             }
             .keyboardShortcut(.delete, modifiers: .command)
-            .disabled(viewModel?.hasSelection != true && !isEditingTextField)
+            .disabled(viewModel?.hasSelection != true && !isEditableTextActive)
 
             Button("Delete Permanently…") {
                 viewModel?.requestPermanentDeleteSelectedItems()
@@ -72,48 +76,48 @@ private struct ExplorerCommands: Commands {
 
         // MARK: Edit Menu — Undo / Redo
         CommandGroup(replacing: .undoRedo) {
-            Button(viewModel?.undoMenuTitle ?? "Undo") {
-                if let textView = activeTextView, textView.undoManager?.canUndo == true {
-                    textView.undoManager?.undo()
+            Button(isEditableTextActive ? "Undo" : (viewModel?.undoMenuTitle ?? "Undo")) {
+                if let textView = activeTextView, textView.isEditable {
+                    NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
                 } else {
                     viewModel?.undo()
                 }
             }
             .keyboardShortcut("z", modifiers: .command)
-            .disabled(viewModel?.canUndo != true && activeTextView?.undoManager?.canUndo != true)
+            .disabled(viewModel?.canUndo != true && !isEditableTextActive)
 
-            Button(viewModel?.redoMenuTitle ?? "Redo") {
-                if let textView = activeTextView, textView.undoManager?.canRedo == true {
-                    textView.undoManager?.redo()
+            Button(isEditableTextActive ? "Redo" : (viewModel?.redoMenuTitle ?? "Redo")) {
+                if let textView = activeTextView, textView.isEditable {
+                    NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
                 } else {
                     viewModel?.redo()
                 }
             }
             .keyboardShortcut("z", modifiers: [.command, .shift])
-            .disabled(viewModel?.canRedo != true && activeTextView?.undoManager?.canRedo != true)
+            .disabled(viewModel?.canRedo != true && !isEditableTextActive)
         }
 
         // MARK: Edit Menu — Cut / Copy / Paste / Copy as Path / Select All / Quick Filter
         CommandGroup(replacing: .pasteboard) {
             Button("Cut") {
-                if isEditingTextField {
+                if let textView = activeTextView, textView.isEditable {
                     NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
                 } else {
                     viewModel?.cutSelectedItems()
                 }
             }
             .keyboardShortcut("x", modifiers: .command)
-            .disabled(viewModel?.hasSelection != true && !isEditingTextField)
+            .disabled(viewModel?.hasSelection != true && !isEditableTextActive)
 
             Button("Copy") {
-                if isEditingTextField {
+                if activeTextView != nil {
                     NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
                 } else {
                     viewModel?.copySelectedItems()
                 }
             }
             .keyboardShortcut("c", modifiers: .command)
-            .disabled(viewModel?.hasSelection != true && !isEditingTextField)
+            .disabled(viewModel?.hasSelection != true && !isTextActive)
 
             Button("Copy as Path") {
                 viewModel?.copySelectedOrCurrentAsPath(style: .posix)
@@ -122,26 +126,26 @@ private struct ExplorerCommands: Commands {
             .disabled(viewModel == nil)
 
             Button("Paste") {
-                if isEditingTextField {
+                if let textView = activeTextView, textView.isEditable {
                     NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
                 } else {
                     viewModel?.pasteIntoCurrentDirectory()
                 }
             }
             .keyboardShortcut("v", modifiers: .command)
-            .disabled(viewModel?.hasPasteableFiles != true && !isEditingTextField)
+            .disabled(viewModel?.hasPasteableFiles != true && !isEditableTextActive)
 
             Divider()
 
             Button("Select All") {
-                if isEditingTextField {
+                if activeTextView != nil {
                     NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
                 } else {
                     viewModel?.selectAll()
                 }
             }
             .keyboardShortcut("a", modifiers: .command)
-            .disabled(viewModel == nil && !isEditingTextField)
+            .disabled(viewModel == nil && !isTextActive)
 
             Divider()
 
@@ -214,10 +218,5 @@ private struct ExplorerCommands: Commands {
     @MainActor
     private var activeTextView: NSTextView? {
         NSApp.keyWindow?.firstResponder as? NSTextView
-    }
-
-    @MainActor
-    private var isEditingTextField: Bool {
-        activeTextView != nil
     }
 }

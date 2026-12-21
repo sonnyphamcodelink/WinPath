@@ -63,6 +63,9 @@ public struct ZipArchiver: Sendable {
         let total = entries.count
 
         for (index, entry) in entries.enumerated() {
+            if Task.isCancelled {
+                throw FileOperationError.cancelled
+            }
             progress?(OperationProgress(
                 completedItems: index,
                 totalItems: total,
@@ -175,6 +178,10 @@ public struct ZipArchiver: Sendable {
         output.appendLE(centralDirectoryOffset) // Offset of start of central directory
         output.appendLE(UInt16(0))              // Comment length
 
+        if Task.isCancelled {
+            throw FileOperationError.cancelled
+        }
+
         try output.write(to: archiveURL, options: .atomic)
 
         progress?(OperationProgress(
@@ -201,6 +208,9 @@ public struct ZipArchiver: Sendable {
 
         let rootPath = rootURL.standardizedFileURL.path
         for child in children {
+            if Task.isCancelled {
+                throw FileOperationError.cancelled
+            }
             let values = try? child.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
             if values?.isSymbolicLink == true {
                 continue

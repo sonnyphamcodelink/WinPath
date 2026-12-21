@@ -182,7 +182,7 @@ private struct FolderTreeRow: View {
 
     private var iconName: String {
         let path = node.url.standardizedFileURL.path(percentEncoded: false)
-        let homePath = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path(percentEncoded: false)
+        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
         if path == homePath {
             return "house"
         } else if path == "/" {

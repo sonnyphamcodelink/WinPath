@@ -13,7 +13,7 @@ struct SidebarView: View {
     var accessRevision: Int = 0
 
     private var iCloudDriveURL: URL? {
-        let candidate = FileManager.default.homeDirectoryForCurrentUser
+        let candidate = BuildFlavor.realUserHomeDirectoryURL
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
             .standardizedFileURL
         guard FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) else {
