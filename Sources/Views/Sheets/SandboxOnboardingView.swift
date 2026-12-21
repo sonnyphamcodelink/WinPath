@@ -25,7 +25,7 @@ struct SandboxOnboardingView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Welcome to MacExplorer")
+                    Text("Welcome to WinPath")
                         .font(.title3.weight(.semibold))
 
                     Text("Grant folder access to start browsing your files.")
@@ -35,7 +35,7 @@ struct SandboxOnboardingView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Because this is the Mac App Store sandboxed build, macOS asks you to approve the folders MacExplorer can read and manage.")
+                Text("Because this is the Mac App Store sandboxed build, macOS asks you to approve the folders WinPath can read and manage.")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
 

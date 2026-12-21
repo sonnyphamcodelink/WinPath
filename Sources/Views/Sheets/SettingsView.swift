@@ -196,7 +196,7 @@ private struct SystemIntegrationSettingsTab: View {
                         )
                     )
 
-                    Text("Makes \"Reveal in Finder\" in browsers, terminals, and third-party apps open in MacExplorer. Running apps may need to be relaunched to pick up this change.")
+                    Text("Makes \"Reveal in Finder\" in browsers, terminals, and third-party apps open in WinPath. Running apps may need to be relaunched to pick up this change.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -219,7 +219,7 @@ private struct SystemIntegrationSettingsTab: View {
 
             GroupBox("Finder Right-Click Extension") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Enable MacExplorerFinderExtension in System Settings to add \"Show in MacExplorer\" directly to Finder's context menu and toolbar.")
+                    Text("Enable WinPathFinderExtension in System Settings to add \"Show in WinPath\" directly to Finder's context menu and toolbar.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -240,7 +240,7 @@ private struct SystemIntegrationSettingsTab: View {
         VStack(alignment: .leading, spacing: 14) {
             GroupBox("Default File Viewer (NSFileViewer)") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Because the Mac App Store build runs inside the macOS App Sandbox, MacExplorer cannot change global defaults automatically. To set MacExplorer as your default file viewer, copy and run this command in Terminal:")
+                    Text("Because the Mac App Store build runs inside the macOS App Sandbox, WinPath cannot change global defaults automatically. To set WinPath as your default file viewer, copy and run this command in Terminal:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -295,7 +295,7 @@ private struct SystemIntegrationSettingsTab: View {
                     }
 
                     if authorizedRoots.isEmpty {
-                        Text("No folders have been authorized yet. Click \"Add Folder…\" to grant MacExplorer access to a folder.")
+                        Text("No folders have been authorized yet. Click \"Add Folder…\" to grant WinPath access to a folder.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 4)
@@ -354,9 +354,9 @@ private struct SystemIntegrationSettingsTab: View {
     // MARK: Shared Services Guide
 
     private var servicesGuideSection: some View {
-        GroupBox("macOS Services (Show in MacExplorer)") {
+        GroupBox("macOS Services (Show in WinPath)") {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Right-click any file, folder, or selected path text in Finder or other apps and choose Services → Show in MacExplorer (or Show Path in MacExplorer).")
+                Text("Right-click any file, folder, or selected path text in Finder or other apps and choose Services → Show in WinPath (or Show Path in WinPath).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -380,7 +380,7 @@ private struct SystemIntegrationSettingsTab: View {
             try ExternalAppLauncher.setAsDefaultFileViewer(enabled)
             isDefaultFileViewer = ExternalAppLauncher.isDefaultFileViewer()
             statusMessage = enabled
-                ? "MacExplorer is now configured as the default file viewer."
+                ? "WinPath is now configured as the default file viewer."
                 : "Restored Finder as the default file viewer."
         } catch {
             isDefaultFileViewer = ExternalAppLauncher.isDefaultFileViewer()
@@ -416,7 +416,7 @@ private struct SystemIntegrationSettingsTab: View {
         errorMessage = nil
         let panel = NSOpenPanel()
         panel.title = "Add Authorized Folder"
-        panel.message = "Select a folder to grant MacExplorer persistent access."
+        panel.message = "Select a folder to grant WinPath persistent access."
         panel.prompt = "Grant Access"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true

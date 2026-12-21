@@ -13,21 +13,21 @@ final class FinderSync: FIFinderSync {
         let menu = NSMenu(title: "")
 
         let item = NSMenuItem(
-            title: "Show in MacExplorer",
-            action: #selector(showInMacExplorer(_:)),
+            title: "Show in WinPath",
+            action: #selector(showInWinPath(_:)),
             keyEquivalent: ""
         )
         item.target = self
         item.image = NSImage(
             systemSymbolName: "folder.badge.gearshape",
-            accessibilityDescription: "Show in MacExplorer"
+            accessibilityDescription: "Show in WinPath"
         )
         menu.addItem(item)
 
         return menu
     }
 
-    @objc private func showInMacExplorer(_ sender: AnyObject?) {
+    @objc private func showInWinPath(_ sender: AnyObject?) {
         let controller = FIFinderSyncController.default()
         let selected = controller.selectedItemURLs() ?? []
         let targetURLs: [URL]
@@ -40,7 +40,7 @@ final class FinderSync: FIFinderSync {
         }
 
         var components = URLComponents()
-        components.scheme = "macexplorer"
+        components.scheme = "winpath"
         components.host = "reveal"
         components.queryItems = targetURLs.map { url in
             URLQueryItem(name: "path", value: url.path(percentEncoded: false))

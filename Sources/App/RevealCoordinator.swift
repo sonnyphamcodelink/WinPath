@@ -64,7 +64,7 @@ final class RevealCoordinator {
 
     @discardableResult
     func handleRevealURLScheme(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "macexplorer" else {
+        guard url.scheme?.lowercased() == "winpath" else {
             return false
         }
 

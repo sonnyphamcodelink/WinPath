@@ -4,7 +4,7 @@ public final class SandboxedAccessManager: AccessManager, @unchecked Sendable {
     public typealias BookmarkEncoder = @Sendable (URL) throws -> Data
     public typealias BookmarkResolver = @Sendable (Data) throws -> (url: URL, isStale: Bool)
 
-    public static let defaultStorageKey = "MacExplorer.SecurityScopedBookmarks"
+    public static let defaultStorageKey = "WinPath.SecurityScopedBookmarks"
 
     private let lock = NSLock()
     private let userDefaults: UserDefaults

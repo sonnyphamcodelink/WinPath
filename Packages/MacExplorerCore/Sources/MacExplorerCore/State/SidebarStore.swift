@@ -24,7 +24,7 @@ public struct FolderTreeNode: Identifiable, Equatable, Sendable {
 @MainActor
 @Observable
 public final class SidebarStore {
-    public static let defaultFavoritesKey = "MacExplorer.SidebarFavorites"
+    public static let defaultFavoritesKey = "WinPath.SidebarFavorites"
 
     public private(set) var favorites: [FavoriteItem]
     public private(set) var locations: [FavoriteItem]

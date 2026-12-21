@@ -7,7 +7,7 @@ public final class DirectoryWatcher: @unchecked Sendable {
     private let onChange: @Sendable () -> Void
 
     private let lock = NSLock()
-    private let queue = DispatchQueue(label: "com.macexplorer.DirectoryWatcher", qos: .utility)
+    private let queue = DispatchQueue(label: "com.winpath.DirectoryWatcher", qos: .utility)
     private var source: DispatchSourceFileSystemObject?
     private var debounceWorkItem: DispatchWorkItem?
 

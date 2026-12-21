@@ -8,7 +8,7 @@ enum ExternalAppLauncherError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unavailableInAppStoreBuild:
-            return "Setting MacExplorer as the default file viewer automatically is only available in the Direct build."
+            return "Setting WinPath as the default file viewer automatically is only available in the Direct build."
         case let .commandFailed(exitCode, message):
             let details = message.trimmingCharacters(in: .whitespacesAndNewlines)
             if details.isEmpty {
@@ -20,7 +20,7 @@ enum ExternalAppLauncherError: LocalizedError {
 }
 
 struct ExternalAppLauncher {
-    private static let fallbackBundleIdentifier = "com.personal.MacExplorer"
+    private static let fallbackBundleIdentifier = "com.personal.WinPath"
 
     private static var currentBundleIdentifier: String {
         Bundle.main.bundleIdentifier ?? fallbackBundleIdentifier

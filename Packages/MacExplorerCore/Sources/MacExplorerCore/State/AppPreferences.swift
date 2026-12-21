@@ -21,12 +21,12 @@ public struct ExternalAppOption: Identifiable, Hashable, Sendable {
 @Observable
 public final class AppPreferences {
     private enum Keys {
-        static let preferredTerminalBundleID = "MacExplorer.preferredTerminalBundleID"
-        static let preferredEditorBundleID = "MacExplorer.preferredEditorBundleID"
-        static let foldersOnTop = "MacExplorer.foldersOnTop"
-        static let showHiddenFiles = "MacExplorer.showHiddenFiles"
-        static let defaultViewMode = "MacExplorer.defaultViewMode"
-        static let deleteKeyMovesToTrash = "MacExplorer.deleteKeyMovesToTrash"
+        static let preferredTerminalBundleID = "WinPath.preferredTerminalBundleID"
+        static let preferredEditorBundleID = "WinPath.preferredEditorBundleID"
+        static let foldersOnTop = "WinPath.foldersOnTop"
+        static let showHiddenFiles = "WinPath.showHiddenFiles"
+        static let defaultViewMode = "WinPath.defaultViewMode"
+        static let deleteKeyMovesToTrash = "WinPath.deleteKeyMovesToTrash"
     }
 
     private let userDefaults: UserDefaults

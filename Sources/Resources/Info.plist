@@ -37,10 +37,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>com.personal.MacExplorer.url</string>
+			<string>com.personal.WinPath.url</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>macexplorer</string>
+				<string>winpath</string>
 			</array>
 		</dict>
 	</array>
@@ -60,12 +60,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Show in MacExplorer</string>
+				<string>Show in WinPath</string>
 			</dict>
 			<key>NSMessage</key>
-			<string>showInMacExplorer</string>
+			<string>showInWinPath</string>
 			<key>NSPortName</key>
-			<string>MacExplorer</string>
+			<string>WinPath</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.file-url</string>
@@ -75,12 +75,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Show Path in MacExplorer</string>
+				<string>Show Path in WinPath</string>
 			</dict>
 			<key>NSMessage</key>
-			<string>showPathTextInMacExplorer</string>
+			<string>showPathTextInWinPath</string>
 			<key>NSPortName</key>
-			<string>MacExplorer</string>
+			<string>WinPath</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.plain-text</string>

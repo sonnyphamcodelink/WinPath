@@ -491,7 +491,7 @@ public struct FileOperationService: Sendable {
     private func performAtomicReplaceCopy(from source: URL, to destination: URL, isDirectory: Bool) throws {
         let fm = FileManager.default
         let stagingURL = destination.deletingLastPathComponent()
-            .appendingPathComponent(".macexplorer-staging-\(UUID().uuidString)-\(destination.lastPathComponent)", isDirectory: isDirectory)
+            .appendingPathComponent(".winpath-staging-\(UUID().uuidString)-\(destination.lastPathComponent)", isDirectory: isDirectory)
         try fm.copyItem(at: source, to: stagingURL)
         do {
             _ = try fm.replaceItemAt(destination, withItemAt: stagingURL, backupItemName: nil, options: [])

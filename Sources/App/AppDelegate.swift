@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var fileURLs: [URL] = []
 
         for url in urls {
-            if url.scheme?.lowercased() == "macexplorer" {
+            if url.scheme?.lowercased() == "winpath" {
                 RevealCoordinator.shared.handleRevealURLScheme(url)
             } else if url.isFileURL {
                 fileURLs.append(url)
@@ -42,8 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc(showInMacExplorer:userData:error:)
-    func showInMacExplorer(
+    @objc(showInWinPath:userData:error:)
+    func showInWinPath(
         _ pboard: NSPasteboard,
         userData: String?,
         error: AutoreleasingUnsafeMutablePointer<NSString?>
@@ -63,17 +63,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        error.pointee = "No valid file URLs were provided to MacExplorer."
+        error.pointee = "No valid file URLs were provided to WinPath."
     }
 
-    @objc(showPathTextInMacExplorer:userData:error:)
-    func showPathTextInMacExplorer(
+    @objc(showPathTextInWinPath:userData:error:)
+    func showPathTextInWinPath(
         _ pboard: NSPasteboard,
         userData: String?,
         error: AutoreleasingUnsafeMutablePointer<NSString?>
     ) {
         guard let text = pboard.string(forType: .string), !text.isEmpty else {
-            error.pointee = "No path text was provided to MacExplorer."
+            error.pointee = "No path text was provided to WinPath."
             return
         }
 

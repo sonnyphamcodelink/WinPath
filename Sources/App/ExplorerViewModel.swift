@@ -503,7 +503,7 @@ final class ExplorerViewModel {
         let homeURL = BuildFlavor.realUserHomeDirectoryURL
         presentFolderAccessPanel(
             title: "Grant Access to Home Folder",
-            message: "Click \"Grant Access\" to allow MacExplorer to browse your Home folder and its subfolders.",
+            message: "Click \"Grant Access\" to allow WinPath to browse your Home folder and its subfolders.",
             directoryURL: homeURL,
             allowsMultipleSelection: false,
             onGranted: { [weak self] urls in
@@ -521,7 +521,7 @@ final class ExplorerViewModel {
         sandboxOnboardingError = nil
         presentFolderAccessPanel(
             title: "Choose Folder to Authorize",
-            message: "Select one or more folders that MacExplorer can access.",
+            message: "Select one or more folders that WinPath can access.",
             directoryURL: BuildFlavor.realUserHomeDirectoryURL,
             allowsMultipleSelection: true,
             onGranted: { [weak self] urls in
@@ -550,7 +550,7 @@ final class ExplorerViewModel {
 
         presentFolderAccessPanel(
             title: "Grant Folder Access",
-            message: "Allow MacExplorer to access \"\(panelDirectory.lastPathComponent)\".",
+            message: "Allow WinPath to access \"\(panelDirectory.lastPathComponent)\".",
             directoryURL: panelDirectory,
             allowsMultipleSelection: false,
             onGranted: { [weak self] grantedURLs in

@@ -1,4 +1,4 @@
-name: MacExplorer
+name: WinPath
 options:
   bundleIdPrefix: com.personal
   deploymentTarget:
@@ -22,7 +22,7 @@ settings:
     COMBINE_HIDPI_IMAGES: YES
 
 targets:
-  MacExplorer-Direct:
+  WinPath-Direct:
     type: application
     platform: macOS
     deploymentTarget: "14.0"
@@ -32,8 +32,8 @@ targets:
           - "Resources/**"
     settings:
       base:
-        PRODUCT_NAME: MacExplorer
-        PRODUCT_BUNDLE_IDENTIFIER: com.personal.MacExplorer
+        PRODUCT_NAME: WinPath
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.WinPath
         INFOPLIST_FILE: Sources/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/Resources/MacExplorer-Direct.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DIRECT_BUILD"
@@ -43,13 +43,13 @@ targets:
         ENABLE_APP_SANDBOX: NO
     dependencies:
       - package: MacExplorerCore
-      - target: MacExplorerFinderExtension
+      - target: WinPathFinderExtension
         embed: true
     scheme:
       testTargets: []
       gatherCoverageData: false
 
-  MacExplorer-AppStore:
+  WinPath-AppStore:
     type: application
     platform: macOS
     deploymentTarget: "14.0"
@@ -59,8 +59,8 @@ targets:
           - "Resources/**"
     settings:
       base:
-        PRODUCT_NAME: MacExplorer
-        PRODUCT_BUNDLE_IDENTIFIER: com.personal.MacExplorer
+        PRODUCT_NAME: WinPath
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.WinPath
         INFOPLIST_FILE: Sources/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Sources/Resources/MacExplorer-AppStore.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APPSTORE_BUILD"
@@ -74,7 +74,7 @@ targets:
       testTargets: []
       gatherCoverageData: false
 
-  MacExplorerFinderExtension:
+  WinPathFinderExtension:
     type: app-extension
     platform: macOS
     deploymentTarget: "14.0"
@@ -85,8 +85,8 @@ targets:
           - "*.entitlements"
     settings:
       base:
-        PRODUCT_NAME: MacExplorerFinderExtension
-        PRODUCT_BUNDLE_IDENTIFIER: com.personal.MacExplorer.FinderExtension
+        PRODUCT_NAME: WinPathFinderExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.WinPath.FinderExtension
         INFOPLIST_FILE: Extensions/FinderExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: Extensions/FinderExtension/FinderExtension.entitlements
         SKIP_INSTALL: YES

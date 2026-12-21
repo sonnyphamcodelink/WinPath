@@ -5,6 +5,7 @@ DerivedData/
 *.xcuserdata/
 *.xcworkspace/xcuserdata/
 MacExplorer.xcodeproj/
+WinPath.xcodeproj/
 build/
 
 # Superpowers scratch & worktrees
