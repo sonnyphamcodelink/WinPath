@@ -46,6 +46,9 @@ public struct FileOperationService: Sendable {
         let total = items.count
 
         for (index, item) in items.enumerated() {
+            if Task.isCancelled {
+                throw FileOperationError.cancelled
+            }
             let source = item.standardizedFileURL
             guard fm.fileExists(atPath: source.path) else {
                 throw FileOperationError.sourceMissing(item)
@@ -77,6 +80,9 @@ public struct FileOperationService: Sendable {
                     action = remembered
                 } else {
                     let decision = await onConflict(source, desiredDest)
+                    if Task.isCancelled {
+                        throw FileOperationError.cancelled
+                    }
                     action = decision.action
                     if decision.applyToAll {
                         rememberedAction = decision.action
@@ -130,6 +136,9 @@ public struct FileOperationService: Sendable {
         let total = items.count
 
         for (index, item) in items.enumerated() {
+            if Task.isCancelled {
+                throw FileOperationError.cancelled
+            }
             let source = item.standardizedFileURL
             guard fm.fileExists(atPath: source.path) else {
                 throw FileOperationError.sourceMissing(item)
@@ -163,6 +172,9 @@ public struct FileOperationService: Sendable {
                     action = remembered
                 } else {
                     let decision = await onConflict(source, desiredDest)
+                    if Task.isCancelled {
+                        throw FileOperationError.cancelled
+                    }
                     action = decision.action
                     if decision.applyToAll {
                         rememberedAction = decision.action

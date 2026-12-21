@@ -339,6 +339,52 @@ final class FileOperationsTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: file.path))
         XCTAssertEqual(try Data(contentsOf: file), payload)
     }
+
+    func testCopyAndMoveRespectTaskCancellation() async throws {
+        let fm = FileManager.default
+        let srcDir = tempRoot.appendingPathComponent("cancel-src", isDirectory: true)
+        let dstDir = tempRoot.appendingPathComponent("cancel-dst", isDirectory: true)
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+
+        let fileA = srcDir.appendingPathComponent("a.txt")
+        let fileB = srcDir.appendingPathComponent("b.txt")
+        try Data("A".utf8).write(to: fileA)
+        try Data("B".utf8).write(to: fileB)
+
+        let serviceRef = service
+        let copyTask = Task {
+            try await serviceRef.copy(
+                items: [fileA, fileB],
+                to: dstDir,
+                onConflict: { _, _ in ConflictDecision(action: .keepBoth, applyToAll: false) }
+            )
+        }
+        copyTask.cancel()
+
+        do {
+            _ = try await copyTask.value
+            XCTFail("Expected FileOperationError.cancelled for cancelled copy task")
+        } catch let error as FileOperationError {
+            XCTAssertEqual(error, .cancelled)
+        }
+
+        let moveTask = Task {
+            try await serviceRef.move(
+                items: [fileA, fileB],
+                to: dstDir,
+                onConflict: { _, _ in ConflictDecision(action: .keepBoth, applyToAll: false) }
+            )
+        }
+        moveTask.cancel()
+
+        do {
+            _ = try await moveTask.value
+            XCTFail("Expected FileOperationError.cancelled for cancelled move task")
+        } catch let error as FileOperationError {
+            XCTAssertEqual(error, .cancelled)
+        }
+    }
 }
 
 private final class LockedFlag: @unchecked Sendable {

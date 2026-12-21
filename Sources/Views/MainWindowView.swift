@@ -4,136 +4,204 @@ import MacExplorerCore
 import SwiftUI
 
 struct MainWindowView: View {
-    @State private var preferences: AppPreferences
-    @State private var accessManager: AccessManager
-    @State private var paneState: PaneState
-    @State private var sidebarStore: SidebarStore
-    @State private var cutCoordinator = CutPasteCoordinator()
-    @State private var renameRequestURL: URL?
+    let sharedState: SharedAppState
 
+    @State private var viewModel: ExplorerViewModel
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var isEditingAddressBar: Bool = false
-    @State private var isQuickFilterVisible: Bool = false
-    @State private var operationProgress: OperationProgressSummary? = nil
-    @State private var accessRevision: Int = 0
     @FocusState private var isQuickFilterFocused: Bool
 
-    private let fileOperations = FileOperationService()
-
-    init() {
-        let prefs = AppPreferences()
-        let manager = BuildFlavor.makeAccessManager()
-        let initialURL = FileManager.default.homeDirectoryForCurrentUser
-        _preferences = State(initialValue: prefs)
-        _accessManager = State(initialValue: manager)
-        _paneState = State(
-            initialValue: PaneState(
-                initialURL: initialURL,
-                accessManager: manager,
-                sortSpec: SortSpec(foldersOnTop: prefs.foldersOnTop),
-                viewMode: prefs.defaultViewMode,
-                showHiddenFiles: prefs.showHiddenFiles
-            )
-        )
-        _sidebarStore = State(
-            initialValue: SidebarStore(
-                accessManager: manager,
-                homeDirectory: initialURL
-            )
-        )
+    init(sharedState: SharedAppState) {
+        self.sharedState = sharedState
+        _viewModel = State(initialValue: ExplorerViewModel(sharedState: sharedState))
     }
 
     var body: some View {
+        @Bindable var vm = viewModel
+        @Bindable var paneState = viewModel.paneState
+
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(
-                sidebarStore: sidebarStore,
+                sidebarStore: viewModel.sidebarStore,
                 currentURL: paneState.currentURL,
                 activeTagFilter: paneState.activeTagFilter,
                 onNavigate: { url in
-                    paneState.navigate(to: url)
+                    viewModel.navigate(to: url)
                 },
                 onToggleTag: { tag in
                     paneState.toggleTagFilter(tag)
                 },
                 onRequestSandboxAccess: { url in
-                    requestSandboxAccess(for: url)
+                    viewModel.requestSandboxAccess(for: url)
                 },
                 hasAccess: { url in
-                    accessManager.hasAccess(to: url)
+                    viewModel.accessManager.hasAccess(to: url)
                 },
-                accessRevision: accessRevision
+                accessRevision: viewModel.accessRevision
             )
             .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 320)
         } detail: {
-            detailContent
+            detailContent(vm: vm, paneState: paneState)
         }
         .frame(minWidth: 820, minHeight: 500)
-        .background(keyboardShortcutsLayer)
+        .focusedSceneValue(\.explorerViewModel, viewModel)
         .onAppear {
-            RevealCoordinator.shared.registerHandler { urls, openIfSingleDirectory in
-                handleReveal(urls: urls, openIfSingleDirectory: openIfSingleDirectory)
-            }
+            viewModel.handleWindowAppear()
         }
-        .onChange(of: isQuickFilterVisible) { _, visible in
+        .onDisappear {
+            viewModel.cancelCurrentOperation()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            viewModel.refreshPasteboardState()
+        }
+        .onChange(of: viewModel.isQuickFilterVisible) { _, visible in
             if visible {
                 DispatchQueue.main.async {
                     isQuickFilterFocused = true
                 }
             } else {
-                paneState.quickFilter = ""
+                viewModel.paneState.quickFilter = ""
                 isQuickFilterFocused = false
             }
         }
+        .onChange(of: viewModel.quickFilterFocusNonce) { _, _ in
+            if viewModel.isQuickFilterVisible {
+                DispatchQueue.main.async {
+                    isQuickFilterFocused = true
+                }
+            }
+        }
+        .onChange(of: sharedState.preferences.foldersOnTop) { _, newValue in
+            viewModel.syncPreferencesFoldersOnTop(newValue)
+        }
+        .onChange(of: sharedState.preferences.showHiddenFiles) { _, newValue in
+            viewModel.syncPreferencesShowHiddenFiles(newValue)
+        }
+        .onChange(of: sharedState.accessRevision) { _, _ in
+            viewModel.syncAccessState()
+        }
+        .sheet(item: $vm.pendingConflict) { prompt in
+            ConflictSheetView(prompt: prompt) { decision in
+                viewModel.resolveConflict(decision)
+            }
+        }
+        .sheet(isPresented: $vm.showSandboxOnboarding) {
+            SandboxOnboardingView(
+                errorMessage: viewModel.sandboxOnboardingError,
+                onGrantHomeFolder: {
+                    viewModel.grantHomeFolderFromOnboarding()
+                },
+                onChooseCustomFolder: {
+                    viewModel.chooseCustomFolderFromOnboarding()
+                },
+                onDismiss: {
+                    viewModel.dismissSandboxOnboarding()
+                }
+            )
+        }
+        .sheet(item: $vm.getInfoItem) { item in
+            GetInfoSheetView(
+                item: item,
+                currentTags: viewModel.currentTagsForGetInfo,
+                accessManager: viewModel.accessManager,
+                onToggleTag: { tag in
+                    viewModel.toggleTagFromGetInfo(tag)
+                },
+                onDismiss: {
+                    viewModel.dismissGetInfo()
+                }
+            )
+        }
+        .confirmationDialog(
+            permanentDeleteDialogTitle,
+            isPresented: Binding(
+                get: { viewModel.pendingPermanentDeleteItems != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        viewModel.cancelPermanentDelete()
+                    }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Permanently", role: .destructive) {
+                viewModel.confirmPermanentDelete()
+            }
+            Button("Cancel", role: .cancel) {
+                viewModel.cancelPermanentDelete()
+            }
+        } message: {
+            Text(permanentDeleteDialogMessage)
+        }
     }
 
-    // MARK: - Detail Pane (Two-Row Top Bar + Quick Filter + Browser + Status Bar)
+    // MARK: - Permanent Delete Dialog Text
 
-    private var detailContent: some View {
-        let actions = makeActions()
-        let selectedItems = resolvedSelectedItems
-        let hasPasteableFiles = NSPasteboard.general.canReadObject(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        )
+    private var permanentDeleteDialogTitle: String {
+        guard let items = viewModel.pendingPermanentDeleteItems else {
+            return "Delete Permanently?"
+        }
+        if items.count == 1, let first = items.first {
+            return "Permanently delete \"\(first.name)\"?"
+        }
+        return "Permanently delete \(items.count) items?"
+    }
 
-        return VStack(alignment: .leading, spacing: 0) {
+    private var permanentDeleteDialogMessage: String {
+        let count = viewModel.pendingPermanentDeleteItems?.count ?? 0
+        if count == 1 {
+            return "This item will be deleted immediately. You cannot undo this action."
+        }
+        return "These \(count) items will be deleted immediately. You cannot undo this action."
+    }
+
+    // MARK: - Detail Pane (Two-Row Top Bar + Quick Filter + Error Banner + Browser + Status Bar)
+
+    @ViewBuilder
+    private func detailContent(vm: ExplorerViewModel, paneState: PaneState) -> some View {
+        @Bindable var bindableVM = vm
+        @Bindable var bindablePane = paneState
+
+        let actions = viewModel.makeBrowserActions()
+        let selectedItems = viewModel.selectedItems
+        let hasPasteableFiles = viewModel.hasPasteableFiles
+
+        VStack(alignment: .leading, spacing: 0) {
             // Row 1: Navigation + Wide Windows-style Address Bar + Quick Launch + Quick Filter toggle
             TopNavigationBar(
                 currentURL: paneState.currentURL,
                 canGoBack: paneState.canGoBack,
                 canGoForward: paneState.canGoForward,
                 canGoUp: paneState.canGoUp,
-                isEditingAddressBar: $isEditingAddressBar,
+                isEditingAddressBar: $bindableVM.isEditingAddressBar,
                 showHiddenFiles: paneState.showHiddenFiles,
-                isQuickFilterVisible: $isQuickFilterVisible,
+                isQuickFilterVisible: $bindableVM.isQuickFilterVisible,
                 hasActiveQuickFilter: !paneState.quickFilter.isEmpty,
-                onGoBack: { paneState.goBack() },
-                onGoForward: { paneState.goForward() },
-                onGoUp: { paneState.goUp() },
+                onGoBack: { viewModel.goBack() },
+                onGoForward: { viewModel.goForward() },
+                onGoUp: { viewModel.goUp() },
                 onNavigateDirectory: { url in
-                    paneState.navigate(to: url)
+                    viewModel.navigate(to: url)
                 },
                 onLaunchFile: { fileURL in
-                    ExternalAppLauncher.openFile(fileURL)
+                    viewModel.launchFile(fileURL)
                 },
                 onRevealFile: { fileURL in
-                    let parent = fileURL.deletingLastPathComponent().standardizedFileURL
-                    paneState.navigate(to: parent, selecting: [fileURL.standardizedFileURL])
+                    viewModel.revealFile(fileURL)
                 },
                 onRequestSandboxAccess: { url in
-                    requestSandboxAccess(for: url)
+                    viewModel.requestSandboxAccess(for: url)
                 },
                 loadSubfolders: { dirURL in
-                    loadSubfolders(in: dirURL)
+                    viewModel.loadSubfolders(in: dirURL)
                 },
                 hasAccess: { url in
-                    accessManager.hasAccess(to: url)
+                    viewModel.accessManager.hasAccess(to: url)
                 },
                 onOpenInTerminal: {
-                    actions.openInTerminal(paneState.currentURL)
+                    viewModel.openInTerminal(paneState.currentURL)
                 },
                 onOpenInEditor: {
-                    actions.openInEditor(paneState.currentURL)
+                    viewModel.openInEditor(paneState.currentURL)
                 }
             )
             .zIndex(20)
@@ -144,38 +212,39 @@ struct MainWindowView: View {
             CommandStripView(
                 selectionCount: selectedItems.count,
                 hasPasteableFiles: hasPasteableFiles,
-                sortSpec: $paneState.sortSpec,
-                viewMode: $paneState.viewMode,
+                sortSpec: $bindablePane.sortSpec,
+                viewMode: $bindablePane.viewMode,
                 showHiddenFiles: paneState.showHiddenFiles,
-                operationProgress: operationProgress,
+                operationProgress: viewModel.operationProgress,
                 onCreateNewFolder: {
-                    actions.createNewFolder(paneState.currentURL)
+                    viewModel.createNewFolder(in: paneState.currentURL)
                 },
                 onCreateNewFile: { template in
-                    actions.createNewFile(paneState.currentURL, template)
+                    viewModel.createNewFile(in: paneState.currentURL, template: template)
                 },
                 onCut: {
-                    actions.cutSelection(selectedItems)
+                    viewModel.cutSelection(selectedItems)
                 },
                 onCopy: {
-                    actions.copySelection(selectedItems)
+                    viewModel.copySelection(selectedItems)
                 },
                 onPaste: {
-                    actions.pasteHere(paneState.currentURL)
+                    viewModel.pasteHere(paneState.currentURL)
                 },
                 onRename: {
-                    if let first = selectedItems.first, selectedItems.count == 1 {
-                        renameRequestURL = first.url.standardizedFileURL
-                    }
+                    viewModel.triggerInlineRenameForSelection()
                 },
                 onShare: { anchorView in
                     actions.shareItems(selectedItems.map(\.url), anchorView)
                 },
                 onTrash: {
-                    actions.trashSelection(selectedItems)
+                    viewModel.trashSelection(selectedItems)
                 },
                 onToggleHiddenFiles: {
-                    paneState.toggleHiddenFiles()
+                    viewModel.toggleHiddenFiles()
+                },
+                onCancelOperation: {
+                    viewModel.cancelCurrentOperation()
                 }
             )
             .zIndex(10)
@@ -183,8 +252,14 @@ struct MainWindowView: View {
             Divider()
 
             // Collapsible Cmd+F Quick Filter Bar
-            if isQuickFilterVisible || !paneState.quickFilter.isEmpty {
-                quickFilterBar
+            if viewModel.isQuickFilterVisible || !paneState.quickFilter.isEmpty {
+                quickFilterBar(paneState: paneState)
+                Divider()
+            }
+
+            // Transient Error Banner (for failed file operations)
+            if let errorMessage = viewModel.operationErrorMessage {
+                errorBanner(message: errorMessage)
                 Divider()
             }
 
@@ -196,16 +271,21 @@ struct MainWindowView: View {
                     } description: {
                         Text(error)
                     } actions: {
-                        if accessManager.isSandboxed && !accessManager.hasAccess(to: paneState.currentURL) {
+                        if viewModel.accessManager.isSandboxed && !viewModel.accessManager.hasAccess(to: paneState.currentURL) {
                             Button("Grant Folder Access…") {
-                                requestSandboxAccess(for: paneState.currentURL)
+                                viewModel.requestSandboxAccess(for: paneState.currentURL)
                             }
                             .buttonStyle(.borderedProminent)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    fileBrowserContent(actions: actions, hasPasteableFiles: hasPasteableFiles)
+                    fileBrowserContent(
+                        vm: vm,
+                        paneState: paneState,
+                        actions: actions,
+                        hasPasteableFiles: hasPasteableFiles
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -213,24 +293,27 @@ struct MainWindowView: View {
             Divider()
 
             // Bottom Status Bar
-            statusBar(selectedItems: selectedItems)
+            statusBar(paneState: paneState, selectedItems: selectedItems)
         }
     }
 
     // MARK: - Quick Filter Bar (Cmd+F)
 
-    private var quickFilterBar: some View {
+    @ViewBuilder
+    private func quickFilterBar(paneState: PaneState) -> some View {
+        @Bindable var bindablePane = paneState
+
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
-            TextField("Filter items in this folder…", text: $paneState.quickFilter)
+            TextField("Filter items in this folder…", text: $bindablePane.quickFilter)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .focused($isQuickFilterFocused)
                 .onExitCommand {
-                    dismissQuickFilter()
+                    viewModel.dismissQuickFilter()
                 }
 
             if !paneState.quickFilter.isEmpty {
@@ -251,7 +334,7 @@ struct MainWindowView: View {
             }
 
             Button("Done") {
-                dismissQuickFilter()
+                viewModel.dismissQuickFilter()
             }
             .buttonStyle(.borderless)
             .font(.system(size: 11.5, weight: .medium))
@@ -262,15 +345,41 @@ struct MainWindowView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.85))
     }
 
-    private func dismissQuickFilter() {
-        paneState.quickFilter = ""
-        isQuickFilterVisible = false
-        isQuickFilterFocused = false
+    // MARK: - Error Banner
+
+    private func errorBanner(message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.orange)
+
+            Text(message)
+                .font(.system(size: 12))
+                .lineLimit(2)
+
+            Spacer()
+
+            Button {
+                viewModel.dismissErrorBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.12))
     }
 
     // MARK: - Bottom Status Bar
 
-    private func statusBar(selectedItems: [FileItem]) -> some View {
+    @ViewBuilder
+    private func statusBar(paneState: PaneState, selectedItems: [FileItem]) -> some View {
+        @Bindable var bindablePane = paneState
+
         let totalCount = paneState.allItems.count
         let shownCount = paneState.displayedItems.count
         let isFiltered = !paneState.quickFilter.isEmpty || paneState.activeTagFilter != nil
@@ -280,7 +389,7 @@ struct MainWindowView: View {
         }
         let hasFileSizes = selectedItems.contains { $0.size != nil }
 
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             // Item count
             if isFiltered {
                 Text("\(shownCount) of \(totalCount) \(totalCount == 1 ? "item" : "items")")
@@ -344,7 +453,7 @@ struct MainWindowView: View {
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
                     Button {
-                        dismissQuickFilter()
+                        viewModel.dismissQuickFilter()
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
@@ -369,7 +478,7 @@ struct MainWindowView: View {
                     Image(systemName: "square.grid.3x3")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
-                    Slider(value: $paneState.iconSize, in: 36...140)
+                    Slider(value: $bindablePane.iconSize, in: 36...140)
                         .controlSize(.mini)
                         .frame(width: 96)
                         .help("Grid Icon Size")
@@ -387,352 +496,40 @@ struct MainWindowView: View {
     // MARK: - File Browser Content
 
     @ViewBuilder
-    private func fileBrowserContent(actions: FileBrowserActions, hasPasteableFiles: Bool) -> some View {
-        let cutURLs = cutCoordinator.cutState?.urls ?? []
+    private func fileBrowserContent(
+        vm: ExplorerViewModel,
+        paneState: PaneState,
+        actions: FileBrowserActions,
+        hasPasteableFiles: Bool
+    ) -> some View {
+        @Bindable var bindableVM = vm
+        @Bindable var bindablePane = paneState
 
         switch paneState.viewMode {
         case .list:
             FileListView(
                 items: paneState.displayedItems,
-                selection: $paneState.selection,
-                sortSpec: $paneState.sortSpec,
+                selection: $bindablePane.selection,
+                sortSpec: $bindablePane.sortSpec,
                 currentDirectory: paneState.currentURL,
-                cutURLs: cutURLs,
+                cutURLs: viewModel.cutURLs,
                 hasPasteableFiles: hasPasteableFiles,
-                renameRequestURL: $renameRequestURL,
-                isPinned: { sidebarStore.isPinned($0) },
+                renameRequestURL: $bindableVM.renameRequestURL,
+                isPinned: { viewModel.sidebarStore.isPinned($0) },
                 actions: actions
             )
         case .grid:
             FileGridView(
                 items: paneState.displayedItems,
-                selection: $paneState.selection,
+                selection: $bindablePane.selection,
                 currentDirectory: paneState.currentURL,
-                cutURLs: cutURLs,
+                cutURLs: viewModel.cutURLs,
                 iconSize: paneState.iconSize,
                 hasPasteableFiles: hasPasteableFiles,
-                renameRequestURL: $renameRequestURL,
-                isPinned: { sidebarStore.isPinned($0) },
+                renameRequestURL: $bindableVM.renameRequestURL,
+                isPinned: { viewModel.sidebarStore.isPinned($0) },
                 actions: actions
             )
         }
-    }
-
-    // MARK: - Window-Level Keyboard Shortcuts
-
-    private var keyboardShortcutsLayer: some View {
-        Group {
-            Button("") {
-                isEditingAddressBar = true
-            }
-            .keyboardShortcut("l", modifiers: .command)
-
-            Button("") {
-                isEditingAddressBar = true
-            }
-            .keyboardShortcut("d", modifiers: .option)
-
-            Button("") {
-                isQuickFilterVisible = true
-                DispatchQueue.main.async {
-                    isQuickFilterFocused = true
-                }
-            }
-            .keyboardShortcut("f", modifiers: .command)
-
-            Button("") {
-                paneState.toggleHiddenFiles()
-            }
-            .keyboardShortcut(".", modifiers: [.command, .shift])
-
-            Button("") {
-                paneState.viewMode = .list
-            }
-            .keyboardShortcut("1", modifiers: .command)
-
-            Button("") {
-                paneState.viewMode = .grid
-            }
-            .keyboardShortcut("2", modifiers: .command)
-        }
-        .frame(width: 0, height: 0)
-        .opacity(0)
-        .accessibilityHidden(true)
-    }
-
-    // MARK: - Helpers
-
-    private var resolvedSelectedItems: [FileItem] {
-        guard !paneState.selection.isEmpty else { return [] }
-        return paneState.displayedItems.filter {
-            paneState.selection.contains($0.url.standardizedFileURL)
-        }
-    }
-
-    private func loadSubfolders(in directory: URL) -> [URL] {
-        let standardized = directory.standardizedFileURL
-        guard accessManager.hasAccess(to: standardized),
-              let scope = accessManager.beginAccess(to: standardized) else {
-            return []
-        }
-        defer { _ = scope }
-
-        guard let items = try? DirectoryLoader.loadItems(
-            in: standardized,
-            includeHidden: paneState.showHiddenFiles
-        ) else {
-            return []
-        }
-
-        return items
-            .filter(\.isNavigableDirectory)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            .map(\.url)
-    }
-
-    private func requestSandboxAccess(for url: URL) {
-        let panel = NSOpenPanel()
-        panel.title = "Grant Folder Access"
-        panel.message = "Allow MacExplorer to access \"\(url.lastPathComponent)\"."
-        panel.prompt = "Grant Access"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = url
-
-        if panel.runModal() == .OK, let chosenURL = panel.url {
-            do {
-                try accessManager.storeBookmark(for: chosenURL)
-                sidebarStore.treeRoots = sidebarStore.treeRoots.map { root in
-                    var updated = root
-                    updated.isLocked = !accessManager.hasAccess(to: root.url)
-                    return updated
-                }
-                accessRevision &+= 1
-                paneState.navigate(to: chosenURL)
-            } catch {
-                NSSound.beep()
-            }
-        }
-    }
-
-    private func makeActions() -> FileBrowserActions {
-        FileBrowserActions(
-            openItems: { items in
-                if items.count == 1, let first = items.first, first.isNavigableDirectory {
-                    paneState.navigate(to: first.url)
-                    return
-                }
-                for item in items {
-                    if item.isNavigableDirectory {
-                        paneState.navigate(to: item.url)
-                        return
-                    } else {
-                        ExternalAppLauncher.openFile(item.url)
-                    }
-                }
-            },
-            renameItem: { item, newName in
-                do {
-                    let result = try fileOperations.rename(item: item.url, to: newName)
-                    paneState.selection = [result.newURL.standardizedFileURL]
-                    paneState.refresh()
-                } catch {
-                    NSSound.beep()
-                }
-            },
-            cutSelection: { items in
-                let urls = items.map(\.url)
-                guard !urls.isEmpty else { return }
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.writeObjects(urls as [NSURL])
-                cutCoordinator.registerCut(urls: urls, pasteboardChangeCount: pasteboard.changeCount)
-            },
-            copySelection: { items in
-                let urls = items.map(\.url)
-                guard !urls.isEmpty else { return }
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.writeObjects(urls as [NSURL])
-                cutCoordinator.registerCopy()
-            },
-            pasteHere: { destination in
-                let pasteboard = NSPasteboard.general
-                let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-                let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]) ?? []
-                guard !urls.isEmpty else { return }
-
-                let mode = cutCoordinator.resolvePasteMode(currentPasteboardChangeCount: pasteboard.changeCount)
-                Task { @MainActor in
-                    let keepBoth: ConflictPromptHandler = { _, _ in
-                        ConflictDecision(action: .keepBoth, applyToAll: false)
-                    }
-                    do {
-                        switch mode {
-                        case let .move(cutURLs):
-                            operationProgress = OperationProgressSummary(
-                                title: "Moving \(cutURLs.count) item(s)…",
-                                detail: destination.lastPathComponent
-                            )
-                            defer { operationProgress = nil }
-                            _ = try await fileOperations.move(items: cutURLs, to: destination, onConflict: keepBoth)
-                            _ = cutCoordinator.consumeCutIfMatching(pasteboardChangeCount: pasteboard.changeCount)
-                        case .copy:
-                            operationProgress = OperationProgressSummary(
-                                title: "Copying \(urls.count) item(s)…",
-                                detail: destination.lastPathComponent
-                            )
-                            defer { operationProgress = nil }
-                            _ = try await fileOperations.copy(items: urls, to: destination, onConflict: keepBoth)
-                        }
-                        paneState.refresh()
-                    } catch {
-                        NSSound.beep()
-                    }
-                }
-            },
-            cancelCut: {
-                cutCoordinator.cancelCut()
-            },
-            trashSelection: { items in
-                do {
-                    _ = try fileOperations.moveToTrash(items: items.map(\.url))
-                    paneState.selection = []
-                    paneState.refresh()
-                } catch {
-                    NSSound.beep()
-                }
-            },
-            permanentlyDeleteSelection: { items in
-                do {
-                    try fileOperations.permanentlyDelete(items: items.map(\.url))
-                    paneState.selection = []
-                    paneState.refresh()
-                } catch {
-                    NSSound.beep()
-                }
-            },
-            createNewFolder: { directory in
-                do {
-                    let created = try fileOperations.createFolder(in: directory)
-                    paneState.refresh()
-                    paneState.selection = [created.url.standardizedFileURL]
-                    renameRequestURL = created.url.standardizedFileURL
-                } catch {
-                    NSSound.beep()
-                }
-            },
-            createNewFile: { directory, template in
-                do {
-                    let created = try fileOperations.createFile(in: directory, template: template)
-                    paneState.refresh()
-                    paneState.selection = [created.url.standardizedFileURL]
-                    renameRequestURL = created.url.standardizedFileURL
-                } catch {
-                    NSSound.beep()
-                }
-            },
-            copyAsPath: { urls, style in
-                let formatted = PathFormatter.format(urls, style: style)
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.setString(formatted, forType: .string)
-            },
-            openInTerminal: { url in
-                ExternalAppLauncher.openFolder(url, inAppWithBundleID: preferences.preferredTerminalBundleID)
-            },
-            openInEditor: { url in
-                ExternalAppLauncher.openFolder(url, inAppWithBundleID: preferences.preferredEditorBundleID)
-            },
-            compressSelection: { items in
-                let urls = items.map(\.url)
-                guard !urls.isEmpty else { return }
-                let destDir = paneState.currentURL
-                let baseName = items.count == 1 ? items[0].url.deletingPathExtension().lastPathComponent : "Archive"
-                let desiredArchive = destDir.appendingPathComponent("\(baseName).zip")
-                let archiveURL = UniqueNameGenerator.nextAvailableURL(for: desiredArchive)
-                Task { @MainActor in
-                    operationProgress = OperationProgressSummary(
-                        title: "Compressing…",
-                        detail: archiveURL.lastPathComponent
-                    )
-                    defer { operationProgress = nil }
-                    do {
-                        _ = try await Task.detached(priority: .userInitiated) {
-                            try ZipArchiver.compress(items: urls, to: archiveURL)
-                        }.value
-                        paneState.refresh()
-                    } catch {
-                        NSSound.beep()
-                    }
-                }
-            },
-            toggleTag: { items, tag in
-                let allHaveTag = items.allSatisfy { $0.tags.contains(tag) }
-                for item in items {
-                    var updated = item.tags
-                    if allHaveTag {
-                        updated.removeAll { $0 == tag }
-                    } else if !updated.contains(tag) {
-                        updated.append(tag)
-                    }
-                    _ = try? fileOperations.setTags(updated, on: item.url)
-                }
-                paneState.refresh()
-            },
-            pinOrUnpin: { item in
-                let url = item.url.standardizedFileURL
-                if sidebarStore.isPinned(url) {
-                    sidebarStore.unpin(url)
-                } else {
-                    sidebarStore.pin(url)
-                }
-            },
-            goUp: { paneState.goUp() },
-            goBack: { paneState.goBack() },
-            goForward: { paneState.goForward() },
-            dropURLsOntoFolder: { urls, destination, isCopy in
-                Task { @MainActor in
-                    let keepBoth: ConflictPromptHandler = { _, _ in
-                        ConflictDecision(action: .keepBoth, applyToAll: false)
-                    }
-                    operationProgress = OperationProgressSummary(
-                        title: isCopy ? "Copying \(urls.count) item(s)…" : "Moving \(urls.count) item(s)…",
-                        detail: destination.lastPathComponent
-                    )
-                    defer { operationProgress = nil }
-                    do {
-                        if isCopy {
-                            _ = try await fileOperations.copy(items: urls, to: destination, onConflict: keepBoth)
-                        } else {
-                            _ = try await fileOperations.move(items: urls, to: destination, onConflict: keepBoth)
-                        }
-                        paneState.refresh()
-                    } catch {
-                        NSSound.beep()
-                    }
-                }
-            },
-            triggerInlineRenameRequest: { url in
-                renameRequestURL = url.standardizedFileURL
-            }
-        )
-    }
-
-    private func handleReveal(urls: [URL], openIfSingleDirectory: Bool) {
-        guard let first = urls.first else { return }
-
-        if urls.count == 1, openIfSingleDirectory {
-            let resolution = PathResolver.resolve(first.path(percentEncoded: false), relativeTo: nil)
-            if case let .directory(dirURL) = resolution {
-                paneState.navigate(to: dirURL)
-                return
-            }
-        }
-
-        let parentURL = first.deletingLastPathComponent().standardizedFileURL
-        let selectionSet = Set(urls.map(\.standardizedFileURL))
-        paneState.navigate(to: parentURL, selecting: selectionSet)
     }
 }

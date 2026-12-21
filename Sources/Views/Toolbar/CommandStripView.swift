@@ -279,6 +279,13 @@ struct CommandStripView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .onChange(of: operationProgress != nil) { wasActive, isActive in
+            if !wasActive && isActive {
+                showOperationPopover = true
+            } else if !isActive {
+                showOperationPopover = false
+            }
+        }
     }
 
     private var stripDivider: some View {

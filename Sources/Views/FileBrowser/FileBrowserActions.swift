@@ -41,6 +41,7 @@ struct FileBrowserActions {
     var goForward: () -> Void = {}
     var dropURLsOntoFolder: ([URL], URL, Bool) -> Void = { _, _, _ in }
     var triggerInlineRenameRequest: (URL) -> Void = { _ in }
+    var deleteKeyMovesToTrash: Bool = true
 }
 
 extension FinderTag {
@@ -127,7 +128,7 @@ enum FileBrowserKeyHandler {
 
         case 117: // Forward Delete
             if modifiers.isEmpty {
-                if !selectedItems.isEmpty {
+                if actions.deleteKeyMovesToTrash && !selectedItems.isEmpty {
                     actions.trashSelection(selectedItems)
                     return true
                 }
