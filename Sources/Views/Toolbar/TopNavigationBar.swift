@@ -8,7 +8,6 @@ struct TopNavigationBar: View {
     let canGoForward: Bool
     let canGoUp: Bool
     @Binding var isEditingAddressBar: Bool
-    let showHiddenFiles: Bool
     @Binding var isQuickFilterVisible: Bool
     let hasActiveQuickFilter: Bool
 
@@ -16,10 +15,11 @@ struct TopNavigationBar: View {
     let onGoForward: () -> Void
     let onGoUp: () -> Void
     let onNavigateDirectory: (URL) -> Void
-    let onLaunchFile: (URL) -> Void
-    let onRevealFile: (URL) -> Void
     let onRequestSandboxAccess: (URL) -> Void
     let loadSubfolders: (URL) -> [URL]
+    let autocompletePaths: (String) -> [URL]
+    let submitAddressBarPath: (_ rawInput: String, _ revealInParent: Bool) -> ExplorerViewModel.AddressBarSubmitResult
+    let isNavigableDirectory: (URL) -> Bool
     var hasAccess: ((URL) -> Bool)? = nil
     let onOpenInTerminal: () -> Void
     let onOpenInEditor: () -> Void
@@ -54,12 +54,12 @@ struct TopNavigationBar: View {
             AddressBarView(
                 currentURL: currentURL,
                 isEditing: $isEditingAddressBar,
-                showHiddenFiles: showHiddenFiles,
                 onNavigateDirectory: onNavigateDirectory,
-                onLaunchFile: onLaunchFile,
-                onRevealFile: onRevealFile,
                 onRequestSandboxAccess: onRequestSandboxAccess,
                 loadSubfolders: loadSubfolders,
+                autocompletePaths: autocompletePaths,
+                submitPath: submitAddressBarPath,
+                isNavigableDirectory: isNavigableDirectory,
                 hasAccess: hasAccess
             )
             .frame(maxWidth: .infinity)

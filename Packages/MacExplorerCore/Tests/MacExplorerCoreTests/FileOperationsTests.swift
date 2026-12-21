@@ -289,6 +289,44 @@ final class FileOperationsTests: XCTestCase {
         XCTAssertEqual(FinderTag.from(finderTagNames: values.tagNames ?? []), [])
     }
 
+    func testSetTagPreservesCustomNonColorFinderTags() throws {
+        var file = tempRoot.appendingPathComponent("custom-tagged.txt")
+        try Data("tags".utf8).write(to: file)
+        try (file as NSURL).setResourceValue(["ProjectX", "Blue"], forKey: .tagNamesKey)
+
+        // Enable .red -> preserves ProjectX and Blue
+        let addRedUndo = try service.setTag(.red, enabled: true, on: file)
+        file.removeCachedResourceValue(forKey: .tagNamesKey)
+        var rawTags = try file.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+        XCTAssertTrue(rawTags.contains("ProjectX"))
+        XCTAssertTrue(rawTags.contains("Blue"))
+        XCTAssertTrue(rawTags.contains("Red"))
+
+        // Disable .red -> preserves ProjectX and Blue, removes Red
+        let removeRedUndo = try service.setTag(.red, enabled: false, on: file)
+        file.removeCachedResourceValue(forKey: .tagNamesKey)
+        rawTags = try file.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+        XCTAssertTrue(rawTags.contains("ProjectX"))
+        XCTAssertTrue(rawTags.contains("Blue"))
+        XCTAssertFalse(rawTags.contains("Red"))
+
+        // Undo disabling .red -> restores Red while still preserving ProjectX
+        _ = try service.undo(removeRedUndo)
+        file.removeCachedResourceValue(forKey: .tagNamesKey)
+        rawTags = try file.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+        XCTAssertTrue(rawTags.contains("ProjectX"))
+        XCTAssertTrue(rawTags.contains("Blue"))
+        XCTAssertTrue(rawTags.contains("Red"))
+
+        // Undo adding .red -> back to ProjectX and Blue
+        _ = try service.undo(addRedUndo)
+        file.removeCachedResourceValue(forKey: .tagNamesKey)
+        rawTags = try file.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+        XCTAssertTrue(rawTags.contains("ProjectX"))
+        XCTAssertTrue(rawTags.contains("Blue"))
+        XCTAssertFalse(rawTags.contains("Red"))
+    }
+
     func testNewFileTemplates() throws {
         let (txt1, _) = try service.createFile(in: tempRoot, template: .text)
         let (txt2, _) = try service.createFile(in: tempRoot, template: .text)
@@ -353,14 +391,25 @@ final class FileOperationsTests: XCTestCase {
         try Data("B".utf8).write(to: fileB)
 
         let serviceRef = service
+
+        let copyBox = LockedTaskBox<UndoableOperation?>()
+        let (copyReadyStream, copyReadyCont) = AsyncStream<Void>.makeStream()
         let copyTask = Task {
-            try await serviceRef.copy(
+            for await _ in copyReadyStream { break }
+            return try await serviceRef.copy(
                 items: [fileA, fileB],
                 to: dstDir,
-                onConflict: { _, _ in ConflictDecision(action: .keepBoth, applyToAll: false) }
+                onConflict: { _, _ in ConflictDecision(action: .keepBoth, applyToAll: false) },
+                progress: { progress in
+                    if progress.completedItems == 0 {
+                        copyBox.cancel()
+                    }
+                }
             )
         }
-        copyTask.cancel()
+        copyBox.set(copyTask)
+        copyReadyCont.yield()
+        copyReadyCont.finish()
 
         do {
             _ = try await copyTask.value
@@ -369,14 +418,29 @@ final class FileOperationsTests: XCTestCase {
             XCTAssertEqual(error, .cancelled)
         }
 
+        let moveSrcA = srcDir.appendingPathComponent("move-a.txt")
+        let moveSrcB = srcDir.appendingPathComponent("move-b.txt")
+        try Data("MA".utf8).write(to: moveSrcA)
+        try Data("MB".utf8).write(to: moveSrcB)
+
+        let moveBox = LockedTaskBox<UndoableOperation?>()
+        let (moveReadyStream, moveReadyCont) = AsyncStream<Void>.makeStream()
         let moveTask = Task {
-            try await serviceRef.move(
-                items: [fileA, fileB],
+            for await _ in moveReadyStream { break }
+            return try await serviceRef.move(
+                items: [moveSrcA, moveSrcB],
                 to: dstDir,
-                onConflict: { _, _ in ConflictDecision(action: .keepBoth, applyToAll: false) }
+                onConflict: { _, _ in ConflictDecision(action: .keepBoth, applyToAll: false) },
+                progress: { progress in
+                    if progress.completedItems == 0 {
+                        moveBox.cancel()
+                    }
+                }
             )
         }
-        moveTask.cancel()
+        moveBox.set(moveTask)
+        moveReadyCont.yield()
+        moveReadyCont.finish()
 
         do {
             _ = try await moveTask.value
@@ -384,6 +448,24 @@ final class FileOperationsTests: XCTestCase {
         } catch let error as FileOperationError {
             XCTAssertEqual(error, .cancelled)
         }
+    }
+}
+
+private final class LockedTaskBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<T, Error>?
+
+    func set(_ task: Task<T, Error>) {
+        lock.lock()
+        self.task = task
+        lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock()
+        let current = task
+        lock.unlock()
+        current?.cancel()
     }
 }
 

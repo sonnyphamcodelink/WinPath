@@ -76,8 +76,8 @@ struct FileGridView: NSViewRepresentable {
         weak var collectionView: KeyHandlingCollectionView?
 
         private var items: [FileItem] = []
-        private var urlToIndex: [URL: Int] = [:]
-        private var cutURLs: Set<URL> = []
+        private var urlToIndex: [String: Int] = [:]
+        private var cutPaths: Set<String> = []
         private var lastIconSize: Double = 0
 
         private var isUpdatingSelection = false
@@ -94,7 +94,7 @@ struct FileGridView: NSViewRepresentable {
 
         func update(from newParent: FileGridView, collectionView: KeyHandlingCollectionView) {
             let oldItems = items
-            let oldCutURLs = cutURLs
+            let oldCutPaths = cutPaths
             self.parent = newParent
 
             let clampedIconSize = min(max(newParent.iconSize, 32), 160)
@@ -107,26 +107,26 @@ struct FileGridView: NSViewRepresentable {
                 }
             }
 
-            let standardizedCut = Set(newParent.cutURLs.map(\.standardizedFileURL))
+            let canonicalCut = Set(newParent.cutURLs.map(\.canonicalFilePath))
             let itemsChanged = oldItems != newParent.items
-            let cutChanged = oldCutURLs != standardizedCut
+            let cutChanged = oldCutPaths != canonicalCut
 
             if itemsChanged {
                 items = newParent.items
-                var map: [URL: Int] = [:]
+                var map: [String: Int] = [:]
                 map.reserveCapacity(items.count)
                 for (index, item) in items.enumerated() {
-                    map[item.url.standardizedFileURL] = index
+                    map[item.url.canonicalFilePath] = index
                 }
                 urlToIndex = map
-                cutURLs = standardizedCut
+                cutPaths = canonicalCut
                 collectionView.reloadData()
             } else if cutChanged {
-                cutURLs = standardizedCut
-                let changedURLs = oldCutURLs.symmetricDifference(standardizedCut)
+                cutPaths = canonicalCut
+                let changedPaths = oldCutPaths.symmetricDifference(canonicalCut)
                 var indexPaths = Set<IndexPath>()
-                for url in changedURLs {
-                    if let idx = urlToIndex[url] {
+                for path in changedPaths {
+                    if let idx = urlToIndex[path] {
                         indexPaths.insert(IndexPath(item: idx, section: 0))
                     }
                 }
@@ -164,7 +164,7 @@ struct FileGridView: NSViewRepresentable {
         private func syncSelection(_ selection: Set<URL>, on collectionView: NSCollectionView) {
             var desired = Set<IndexPath>()
             for url in selection {
-                if let idx = urlToIndex[url.standardizedFileURL] {
+                if let idx = urlToIndex[url.canonicalFilePath] {
                     desired.insert(IndexPath(item: idx, section: 0))
                 }
             }
@@ -173,6 +173,12 @@ struct FileGridView: NSViewRepresentable {
                 isUpdatingSelection = true
                 collectionView.selectionIndexPaths = desired
                 isUpdatingSelection = false
+                if let firstPath = desired.sorted().first {
+                    collectionView.scrollToItems(
+                        at: [firstPath],
+                        scrollPosition: [.nearestVerticalEdge, .nearestHorizontalEdge]
+                    )
+                }
             }
         }
 
@@ -186,7 +192,7 @@ struct FileGridView: NSViewRepresentable {
         }
 
         private func configure(gridItem: FileGridItemView, with item: FileItem, iconSize: Double) {
-            let isCut = cutURLs.contains(item.url.standardizedFileURL)
+            let isCut = cutPaths.contains(item.url.canonicalFilePath)
             let fallbackIcon = NSWorkspace.shared.icon(forFile: item.url.path(percentEncoded: false))
             gridItem.configure(
                 item: item,
@@ -319,7 +325,7 @@ struct FileGridView: NSViewRepresentable {
 
         func beginInlineRename(for url: URL) {
             guard let collectionView,
-                  let idx = urlToIndex[url.standardizedFileURL],
+                  let idx = urlToIndex[url.canonicalFilePath],
                   idx >= 0, idx < items.count else {
                 return
             }
@@ -446,15 +452,17 @@ struct FileGridView: NSViewRepresentable {
             let urls = extractDraggedFileURLs(from: draggingInfo.draggingPasteboard)
             guard !urls.isEmpty else { return [] }
 
+            let mask = draggingInfo.draggingSourceOperationMask
             let isCopy = NSEvent.modifierFlags.contains(.option)
-                || draggingInfo.draggingSourceOperationMask == .copy
+                || (!mask.contains(.move) && mask.contains(.copy))
 
             let proposed = proposedDropIndexPath.pointee as IndexPath
             if proposedDropOperation.pointee == .on,
                proposed.item >= 0, proposed.item < items.count,
                items[proposed.item].isNavigableDirectory {
                 let destination = items[proposed.item].url.standardizedFileURL
-                if urls.contains(where: { $0.standardizedFileURL == destination }) {
+                let destPath = destination.canonicalFilePath
+                if urls.contains(where: { $0.canonicalFilePath == destPath }) {
                     return []
                 }
                 return isCopy ? .copy : .move
@@ -462,7 +470,8 @@ struct FileGridView: NSViewRepresentable {
 
             proposedDropOperation.pointee = .before
             let destination = parent.currentDirectory.standardizedFileURL
-            if !isCopy && urls.allSatisfy({ $0.deletingLastPathComponent().standardizedFileURL == destination }) {
+            let destPath = destination.canonicalFilePath
+            if !isCopy && urls.allSatisfy({ $0.deletingLastPathComponent().canonicalFilePath == destPath }) {
                 return []
             }
             return isCopy ? .copy : .move
@@ -486,8 +495,9 @@ struct FileGridView: NSViewRepresentable {
                 destination = parent.currentDirectory.standardizedFileURL
             }
 
+            let mask = draggingInfo.draggingSourceOperationMask
             let isCopy = NSEvent.modifierFlags.contains(.option)
-                || draggingInfo.draggingSourceOperationMask == .copy
+                || (!mask.contains(.move) && mask.contains(.copy))
 
             parent.actions.dropURLsOntoFolder(urls, destination, isCopy)
             return true
@@ -639,7 +649,7 @@ private final class FileGridItemView: NSCollectionViewItem {
     }
 
     func updateIcon(_ image: NSImage, for url: URL) {
-        guard representedURL == url else { return }
+        guard representedURL?.canonicalFilePath == url.canonicalFilePath else { return }
         iconImageView.image = image
     }
 

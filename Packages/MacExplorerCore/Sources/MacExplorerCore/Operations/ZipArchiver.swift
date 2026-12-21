@@ -2,6 +2,24 @@ import Foundation
 import zlib
 
 public struct ZipArchiver: Sendable {
+    private static let zip32LimitError = FileOperationError.underlying(
+        "Archive exceeds the 4 GB / 65,535-item ZIP32 limit."
+    )
+
+    private static func checkedUInt16(_ value: Int) throws -> UInt16 {
+        guard value >= 0, value <= Int(UInt16.max) else {
+            throw zip32LimitError
+        }
+        return UInt16(value)
+    }
+
+    private static func checkedUInt32(_ value: Int) throws -> UInt32 {
+        guard value >= 0, value <= Int(UInt32.max) else {
+            throw zip32LimitError
+        }
+        return UInt32(value)
+    }
+
     private struct EntrySource {
         let fileURL: URL
         let archivePath: String
@@ -58,6 +76,8 @@ public struct ZipArchiver: Sendable {
             throw FileOperationError.destinationParentMissing(parentDir)
         }
 
+        _ = try checkedUInt16(entries.count)
+
         var output = Data()
         var centralDirectory: [CentralDirectoryRecord] = []
         let total = entries.count
@@ -72,9 +92,10 @@ public struct ZipArchiver: Sendable {
                 currentItemName: entry.fileURL.lastPathComponent
             ))
 
-            let localHeaderOffset = UInt32(output.count)
+            let localHeaderOffset = try checkedUInt32(output.count)
             let pathData = Data(entry.archivePath.utf8)
-            let resourceValues = try? entry.fileURL.resourceValues(forKeys: [.contentModificationDateKey])
+            let pathLength = try checkedUInt16(pathData.count)
+            let resourceValues = try? entry.fileURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
             let modDate = resourceValues?.contentModificationDate ?? Date()
             let (dosTime, dosDate) = encodeDOSTimeAndDate(modDate)
 
@@ -91,7 +112,11 @@ public struct ZipArchiver: Sendable {
                 method = 0
                 externalAttributes = (UInt32(0o040755) << 16) | 0x10
             } else {
+                if let reportedFileSize = resourceValues?.fileSize {
+                    _ = try checkedUInt32(reportedFileSize)
+                }
                 uncompressedData = try Data(contentsOf: entry.fileURL)
+                _ = try checkedUInt32(uncompressedData.count)
                 crc = computeCRC32(uncompressedData)
                 if uncompressedData.isEmpty {
                     compressedData = Data()
@@ -111,8 +136,8 @@ public struct ZipArchiver: Sendable {
                 externalAttributes = unixMode << 16
             }
 
-            let compressedSize = UInt32(compressedData.count)
-            let uncompressedSize = UInt32(uncompressedData.count)
+            let compressedSize = try checkedUInt32(compressedData.count)
+            let uncompressedSize = try checkedUInt32(uncompressedData.count)
 
             // Local file header (30 bytes + filename)
             output.appendLE(UInt32(0x04034b50)) // Local file header signature
@@ -124,7 +149,7 @@ public struct ZipArchiver: Sendable {
             output.appendLE(crc)                // CRC-32
             output.appendLE(compressedSize)     // Compressed size
             output.appendLE(uncompressedSize)   // Uncompressed size
-            output.appendLE(UInt16(pathData.count)) // File name length
+            output.appendLE(pathLength)         // File name length
             output.appendLE(UInt16(0))          // Extra field length
             output.append(pathData)
             output.append(compressedData)
@@ -142,9 +167,10 @@ public struct ZipArchiver: Sendable {
             ))
         }
 
-        let centralDirectoryOffset = UInt32(output.count)
+        let centralDirectoryOffset = try checkedUInt32(output.count)
 
         for record in centralDirectory {
+            let recordPathLength = try checkedUInt16(record.archivePathData.count)
             output.appendLE(UInt32(0x02014b50)) // Central file header signature
             output.appendLE(UInt16((3 << 8) | 20)) // Version made by: Unix (3), PKZIP 2.0
             output.appendLE(UInt16(20))         // Version needed to extract
@@ -155,7 +181,7 @@ public struct ZipArchiver: Sendable {
             output.appendLE(record.crc32)
             output.appendLE(record.compressedSize)
             output.appendLE(record.uncompressedSize)
-            output.appendLE(UInt16(record.archivePathData.count))
+            output.appendLE(recordPathLength)
             output.appendLE(UInt16(0))          // Extra field length
             output.appendLE(UInt16(0))          // File comment length
             output.appendLE(UInt16(0))          // Disk number start
@@ -165,8 +191,9 @@ public struct ZipArchiver: Sendable {
             output.append(record.archivePathData)
         }
 
-        let centralDirectorySize = UInt32(output.count) - centralDirectoryOffset
-        let entryCount = UInt16(centralDirectory.count)
+        let centralDirectoryEndOffset = try checkedUInt32(output.count)
+        let centralDirectorySize = centralDirectoryEndOffset - centralDirectoryOffset
+        let entryCount = try checkedUInt16(centralDirectory.count)
 
         // End of central directory record (22 bytes)
         output.appendLE(UInt32(0x06054b50))     // EOCD signature

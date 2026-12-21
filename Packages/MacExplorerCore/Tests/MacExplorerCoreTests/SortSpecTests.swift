@@ -32,31 +32,32 @@ final class SortSpecTests: XCTestCase {
             makeItem(name: "File2.txt"),
             makeItem(name: "BetaFolder", isDirectory: true),
             makeItem(name: "alphaFolder", isDirectory: true),
+            makeItem(name: "zetaFolder", isDirectory: true),
             makeItem(name: "file1.txt")
         ]
 
         let ascFoldersOnTop = SortSpec(field: .name, ascending: true, foldersOnTop: true)
         XCTAssertEqual(
             ascFoldersOnTop.sorted(items).map(\.name),
-            ["alphaFolder", "BetaFolder", "file1.txt", "File2.txt", "file10.txt"]
+            ["alphaFolder", "BetaFolder", "zetaFolder", "file1.txt", "File2.txt", "file10.txt"]
         )
 
         let descFoldersOnTop = SortSpec(field: .name, ascending: false, foldersOnTop: true)
         XCTAssertEqual(
             descFoldersOnTop.sorted(items).map(\.name),
-            ["BetaFolder", "alphaFolder", "file10.txt", "File2.txt", "file1.txt"]
+            ["zetaFolder", "BetaFolder", "alphaFolder", "file10.txt", "File2.txt", "file1.txt"]
         )
 
         let ascMixed = SortSpec(field: .name, ascending: true, foldersOnTop: false)
         XCTAssertEqual(
             ascMixed.sorted(items).map(\.name),
-            ["alphaFolder", "BetaFolder", "file1.txt", "File2.txt", "file10.txt"]
+            ["alphaFolder", "BetaFolder", "file1.txt", "File2.txt", "file10.txt", "zetaFolder"]
         )
 
         let descMixed = SortSpec(field: .name, ascending: false, foldersOnTop: false)
         XCTAssertEqual(
             descMixed.sorted(items).map(\.name),
-            ["file10.txt", "File2.txt", "file1.txt", "BetaFolder", "alphaFolder"]
+            ["zetaFolder", "file10.txt", "File2.txt", "file1.txt", "BetaFolder", "alphaFolder"]
         )
     }
 
@@ -88,5 +89,18 @@ final class SortSpecTests: XCTestCase {
 
         let kindDesc = SortSpec(field: .kind, ascending: false, foldersOnTop: false)
         XCTAssertEqual(kindDesc.sorted(items).map(\.name), ["large.png", "small.txt", "medium.pdf"])
+    }
+
+    func testFinderTagParsingFromFinderTagNames() {
+        let parsed = FinderTag.from(finderTagNames: [
+            "Red\n6",
+            "ProjectX",
+            "blue",
+            "  GREEN  ",
+            "Red",
+            "Yellow\n5",
+            "Unknown\n2"
+        ])
+        XCTAssertEqual(parsed, [.red, .blue, .green, .yellow])
     }
 }

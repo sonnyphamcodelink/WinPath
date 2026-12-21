@@ -124,8 +124,8 @@ struct FileListView: NSViewRepresentable {
         weak var tableView: KeyHandlingTableView?
 
         private var items: [FileItem] = []
-        private var urlToRow: [URL: Int] = [:]
-        private var cutURLs: Set<URL> = []
+        private var urlToRow: [String: Int] = [:]
+        private var cutPaths: Set<String> = []
         private var lastSortSpec: SortSpec?
 
         private var isUpdatingSelection = false
@@ -160,29 +160,29 @@ struct FileListView: NSViewRepresentable {
 
         func update(from newParent: FileListView, tableView: KeyHandlingTableView) {
             let oldItems = items
-            let oldCutURLs = cutURLs
+            let oldCutPaths = cutPaths
             self.parent = newParent
 
-            let standardizedCut = Set(newParent.cutURLs.map(\.standardizedFileURL))
+            let canonicalCut = Set(newParent.cutURLs.map(\.canonicalFilePath))
             let itemsChanged = oldItems != newParent.items
-            let cutChanged = oldCutURLs != standardizedCut
+            let cutChanged = oldCutPaths != canonicalCut
 
             if itemsChanged {
                 items = newParent.items
-                var map: [URL: Int] = [:]
+                var map: [String: Int] = [:]
                 map.reserveCapacity(items.count)
                 for (index, item) in items.enumerated() {
-                    map[item.url.standardizedFileURL] = index
+                    map[item.url.canonicalFilePath] = index
                 }
                 urlToRow = map
-                cutURLs = standardizedCut
+                cutPaths = canonicalCut
                 tableView.reloadData()
             } else if cutChanged {
-                cutURLs = standardizedCut
-                let changedURLs = oldCutURLs.symmetricDifference(standardizedCut)
+                cutPaths = canonicalCut
+                let changedPaths = oldCutPaths.symmetricDifference(canonicalCut)
                 var rowIndexes = IndexSet()
-                for url in changedURLs {
-                    if let row = urlToRow[url] {
+                for path in changedPaths {
+                    if let row = urlToRow[path] {
                         rowIndexes.insert(row)
                     }
                 }
@@ -208,7 +208,7 @@ struct FileListView: NSViewRepresentable {
         private func syncSelection(_ selection: Set<URL>, on tableView: NSTableView) {
             var desiredIndexes = IndexSet()
             for url in selection {
-                if let row = urlToRow[url.standardizedFileURL] {
+                if let row = urlToRow[url.canonicalFilePath] {
                     desiredIndexes.insert(row)
                 }
             }
@@ -217,6 +217,9 @@ struct FileListView: NSViewRepresentable {
                 isUpdatingSelection = true
                 tableView.selectRowIndexes(desiredIndexes, byExtendingSelection: false)
                 isUpdatingSelection = false
+                if let firstRow = desiredIndexes.first {
+                    tableView.scrollRowToVisible(firstRow)
+                }
             }
         }
 
@@ -282,7 +285,7 @@ struct FileListView: NSViewRepresentable {
                 return nil
             }
             let item = items[row]
-            let isCut = cutURLs.contains(item.url.standardizedFileURL)
+            let isCut = cutPaths.contains(item.url.canonicalFilePath)
             let alpha: CGFloat = isCut ? 0.5 : 1.0
 
             switch columnID {
@@ -402,7 +405,7 @@ struct FileListView: NSViewRepresentable {
 
         func beginInlineRename(for url: URL) {
             guard let tableView,
-                  let row = urlToRow[url.standardizedFileURL],
+                  let row = urlToRow[url.canonicalFilePath],
                   row >= 0, row < items.count else {
                 return
             }
@@ -515,19 +518,22 @@ struct FileListView: NSViewRepresentable {
             let urls = extractDraggedFileURLs(from: info.draggingPasteboard)
             guard !urls.isEmpty else { return [] }
 
+            let mask = info.draggingSourceOperationMask
             let isCopy = NSEvent.modifierFlags.contains(.option)
-                || info.draggingSourceOperationMask == .copy
+                || (!mask.contains(.move) && mask.contains(.copy))
 
             let destination: URL
             if dropOperation == .on, row >= 0, row < items.count, items[row].isNavigableDirectory {
                 destination = items[row].url.standardizedFileURL
-                if urls.contains(where: { $0.standardizedFileURL == destination }) {
+                let destPath = destination.canonicalFilePath
+                if urls.contains(where: { $0.canonicalFilePath == destPath }) {
                     return []
                 }
             } else {
                 tableView.setDropRow(-1, dropOperation: .on)
                 destination = parent.currentDirectory.standardizedFileURL
-                if !isCopy && urls.allSatisfy({ $0.deletingLastPathComponent().standardizedFileURL == destination }) {
+                let destPath = destination.canonicalFilePath
+                if !isCopy && urls.allSatisfy({ $0.deletingLastPathComponent().canonicalFilePath == destPath }) {
                     return []
                 }
             }
@@ -551,8 +557,9 @@ struct FileListView: NSViewRepresentable {
                 destination = parent.currentDirectory.standardizedFileURL
             }
 
+            let mask = info.draggingSourceOperationMask
             let isCopy = NSEvent.modifierFlags.contains(.option)
-                || info.draggingSourceOperationMask == .copy
+                || (!mask.contains(.move) && mask.contains(.copy))
 
             parent.actions.dropURLsOntoFolder(urls, destination, isCopy)
             return true
@@ -583,7 +590,7 @@ final class KeyHandlingTableView: NSTableView {
     var contextMenuProvider: ((NSEvent) -> NSMenu?)?
 
     override func keyDown(with event: NSEvent) {
-        if currentEditor() != nil {
+        if window?.firstResponder is NSTextView {
             super.keyDown(with: event)
             return
         }

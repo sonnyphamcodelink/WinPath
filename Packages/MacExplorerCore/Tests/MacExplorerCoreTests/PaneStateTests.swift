@@ -100,4 +100,23 @@ final class PaneStateTests: XCTestCase {
         XCTAssertFalse(pane.showHiddenFiles)
         XCTAssertFalse(pane.displayedItems.map(\.name).contains(".secret"))
     }
+
+    @MainActor
+    func testGoUpFromNonTrailingSlashFolderURLSelectsMatchingDisplayedItem() throws {
+        let child = tempRoot.appendingPathComponent("Projects", isDirectory: true).standardizedFileURL
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+
+        let pane = PaneState(initialURL: tempRoot)
+        let childWithoutTrailingSlash = URL(fileURLWithPath: child.path, isDirectory: false)
+        XCTAssertFalse(childWithoutTrailingSlash.absoluteString.hasSuffix("/"))
+
+        pane.navigate(to: childWithoutTrailingSlash)
+        pane.goUp()
+
+        let displayedChild = try XCTUnwrap(pane.displayedItems.first { $0.name == "Projects" })
+        XCTAssertTrue(
+            pane.selection.contains(displayedChild.url),
+            "Expected selection \(pane.selection) to contain displayed item URL \(displayedChild.url)"
+        )
+    }
 }

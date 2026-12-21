@@ -91,6 +91,21 @@ final class SidebarStoreTests: XCTestCase {
         XCTAssertTrue(result.isLocked)
         XCTAssertTrue(result.children.isEmpty)
     }
+
+    @MainActor
+    func testSandboxedUngrantedStoreKeepsDefaultHomeFavorites() {
+        let ungrantedHome = tempRoot.appendingPathComponent("NonExistentSandboxedHome", isDirectory: true)
+        let denyingManager = DenyingAccessManager()
+        let store = SidebarStore(
+            userDefaults: userDefaults,
+            accessManager: denyingManager,
+            homeDirectory: ungrantedHome
+        )
+
+        let names = store.favorites.map(\.name)
+        XCTAssertEqual(names, ["Home", "Desktop", "Documents", "Downloads", "Pictures", "Music"])
+        XCTAssertTrue(store.isPinned(URL(fileURLWithPath: ungrantedHome.path, isDirectory: false)))
+    }
 }
 
 private final class DenyingAccessManager: AccessManager {

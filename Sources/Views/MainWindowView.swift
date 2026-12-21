@@ -36,6 +36,7 @@ struct MainWindowView: View {
                 hasAccess: { url in
                     viewModel.accessManager.hasAccess(to: url)
                 },
+                accessManager: viewModel.accessManager,
                 accessRevision: viewModel.accessRevision
             )
             .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 320)
@@ -48,7 +49,7 @@ struct MainWindowView: View {
             viewModel.handleWindowAppear()
         }
         .onDisappear {
-            viewModel.cancelCurrentOperation()
+            viewModel.handleWindowDisappear()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             viewModel.refreshPasteboardState()
@@ -95,7 +96,7 @@ struct MainWindowView: View {
             viewModel.syncAccessState()
         }
         .sheet(item: $vm.pendingConflict) { prompt in
-            ConflictSheetView(prompt: prompt) { decision in
+            ConflictSheetView(prompt: prompt, accessManager: viewModel.accessManager) { decision in
                 viewModel.resolveConflict(decision)
             }
         }
@@ -188,7 +189,6 @@ struct MainWindowView: View {
                 canGoForward: paneState.canGoForward,
                 canGoUp: paneState.canGoUp,
                 isEditingAddressBar: $bindableVM.isEditingAddressBar,
-                showHiddenFiles: paneState.showHiddenFiles,
                 isQuickFilterVisible: $bindableVM.isQuickFilterVisible,
                 hasActiveQuickFilter: !paneState.quickFilter.isEmpty,
                 onGoBack: { viewModel.goBack() },
@@ -197,17 +197,20 @@ struct MainWindowView: View {
                 onNavigateDirectory: { url in
                     viewModel.navigate(to: url)
                 },
-                onLaunchFile: { fileURL in
-                    viewModel.launchFile(fileURL)
-                },
-                onRevealFile: { fileURL in
-                    viewModel.revealFile(fileURL)
-                },
                 onRequestSandboxAccess: { url in
                     viewModel.requestSandboxAccess(for: url)
                 },
                 loadSubfolders: { dirURL in
                     viewModel.loadSubfolders(in: dirURL)
+                },
+                autocompletePaths: { input in
+                    viewModel.autocompleteAddressBar(for: input)
+                },
+                submitAddressBarPath: { rawInput, revealInParent in
+                    viewModel.submitAddressBarPath(rawInput, revealInParent: revealInParent)
+                },
+                isNavigableDirectory: { url in
+                    viewModel.isNavigableDirectory(url)
                 },
                 hasAccess: { url in
                     viewModel.accessManager.hasAccess(to: url)

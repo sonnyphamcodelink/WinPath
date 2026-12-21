@@ -11,11 +11,12 @@ struct GetInfoSheetView: View {
     let onDismiss: () -> Void
 
     @State private var copiedPath = false
+    @State private var loadedMetadata: FileInfoDetails?
     @State private var computedFolderStats: FolderSizeStats?
     @State private var isCalculatingFolderSize = false
 
     private var metadata: FileInfoDetails {
-        FileInfoDetails.load(for: item)
+        loadedMetadata ?? FileInfoDetails.placeholder(for: item)
     }
 
     var body: some View {
@@ -208,6 +209,7 @@ struct GetInfoSheetView: View {
         .padding(20)
         .frame(width: 460)
         .task(id: item.url) {
+            loadedMetadata = FileInfoDetails.load(for: item, accessManager: accessManager)
             await computeFolderSizeIfNeeded()
         }
     }
@@ -292,42 +294,42 @@ private struct FolderSizeStats: Sendable {
 private enum FolderSizeCalculator {
     static func calculate(for url: URL, accessManager: AccessManager) -> FolderSizeStats? {
         let scope = accessManager.beginAccess(to: url)
-        defer { _ = scope }
+        return withExtendedLifetime(scope) {
+            let keys: Set<URLResourceKey> = [
+                .isRegularFileKey,
+                .totalFileAllocatedSizeKey,
+                .fileSizeKey
+            ]
 
-        let keys: Set<URLResourceKey> = [
-            .isRegularFileKey,
-            .totalFileAllocatedSizeKey,
-            .fileSizeKey
-        ]
-
-        guard let enumerator = FileManager.default.enumerator(
-            at: url,
-            includingPropertiesForKeys: Array(keys),
-            options: [],
-            errorHandler: { _, _ in true }
-        ) else {
-            return nil
-        }
-
-        var totalBytes: Int64 = 0
-        var itemCount = 0
-
-        for case let fileURL as URL in enumerator {
-            if Task.isCancelled {
+            guard let enumerator = FileManager.default.enumerator(
+                at: url,
+                includingPropertiesForKeys: Array(keys),
+                options: [],
+                errorHandler: { _, _ in true }
+            ) else {
                 return nil
             }
-            itemCount += 1
-            if let values = try? fileURL.resourceValues(forKeys: keys),
-               values.isRegularFile == true {
-                if let size = values.fileSize {
-                    totalBytes += Int64(size)
-                } else if let allocated = values.totalFileAllocatedSize {
-                    totalBytes += Int64(allocated)
+
+            var totalBytes: Int64 = 0
+            var itemCount = 0
+
+            for case let fileURL as URL in enumerator {
+                if Task.isCancelled {
+                    return nil
+                }
+                itemCount += 1
+                if let values = try? fileURL.resourceValues(forKeys: keys),
+                   values.isRegularFile == true {
+                    if let size = values.fileSize {
+                        totalBytes += Int64(size)
+                    } else if let allocated = values.totalFileAllocatedSize {
+                        totalBytes += Int64(allocated)
+                    }
                 }
             }
-        }
 
-        return FolderSizeStats(totalBytes: totalBytes, itemCount: itemCount)
+            return FolderSizeStats(totalBytes: totalBytes, itemCount: itemCount)
+        }
     }
 }
 
@@ -340,47 +342,68 @@ private struct FileInfoDetails {
     let permissionsString: String
     let icon: NSImage
 
-    static func load(for item: FileItem) -> FileInfoDetails {
-        let standardized = item.url.standardizedFileURL
-        let path = standardized.path(percentEncoded: false)
-
-        let keys: Set<URLResourceKey> = [
-            .creationDateKey,
-            .contentModificationDateKey,
-            .fileSizeKey,
-            .localizedTypeDescriptionKey
-        ]
-        let values = try? standardized.resourceValues(forKeys: keys)
-
-        let createdString = values?.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "--"
-        let modifiedDate = values?.contentModificationDate ?? item.modifiedDate
-        let modifiedString = modifiedDate?.formatted(date: .abbreviated, time: .shortened) ?? "--"
-
-        let sizeBytes: Int64?
-        if item.isDirectory {
-            sizeBytes = nil
-        } else if let diskSize = values?.fileSize {
-            sizeBytes = Int64(diskSize)
-        } else {
-            sizeBytes = item.size
-        }
-
-        let permissions = formatPermissions(atPath: path)
-
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        icon.size = NSSize(width: 48, height: 48)
-
-        let kind = values?.localizedTypeDescription ?? (item.kindDescription.isEmpty ? "Item" : item.kindDescription)
-
+    static func placeholder(for item: FileItem) -> FileInfoDetails {
+        let path = item.url.canonicalFilePath
+        let modifiedString = item.modifiedDate?.formatted(date: .abbreviated, time: .shortened) ?? "--"
+        let icon = NSImage(
+            systemSymbolName: item.isDirectory ? "folder" : "doc",
+            accessibilityDescription: nil
+        ) ?? NSImage(size: NSSize(width: 48, height: 48))
         return FileInfoDetails(
             posixPath: path,
-            kind: kind,
-            fileSizeBytes: sizeBytes,
-            createdDateString: createdString,
+            kind: item.kindDescription.isEmpty ? "Item" : item.kindDescription,
+            fileSizeBytes: item.isDirectory ? nil : item.size,
+            createdDateString: "--",
             modifiedDateString: modifiedString,
-            permissionsString: permissions,
+            permissionsString: "--",
             icon: icon
         )
+    }
+
+    static func load(for item: FileItem, accessManager: AccessManager) -> FileInfoDetails {
+        let standardized = item.url.standardizedFileURL
+        let path = standardized.canonicalFilePath
+        let scope = accessManager.beginAccess(to: standardized)
+
+        return withExtendedLifetime(scope) {
+            let keys: Set<URLResourceKey> = [
+                .creationDateKey,
+                .contentModificationDateKey,
+                .fileSizeKey
+            ]
+            let values = try? standardized.resourceValues(forKeys: keys)
+            let localizedType = (try? standardized.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
+
+            let createdString = values?.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "--"
+            let modifiedDate = values?.contentModificationDate ?? item.modifiedDate
+            let modifiedString = modifiedDate?.formatted(date: .abbreviated, time: .shortened) ?? "--"
+
+            let sizeBytes: Int64?
+            if item.isDirectory {
+                sizeBytes = nil
+            } else if let diskSize = values?.fileSize {
+                sizeBytes = Int64(diskSize)
+            } else {
+                sizeBytes = item.size
+            }
+
+            let permissions = formatPermissions(atPath: path)
+
+            let icon = NSWorkspace.shared.icon(forFile: path)
+            icon.size = NSSize(width: 48, height: 48)
+
+            let kind = localizedType ?? (item.kindDescription.isEmpty ? "Item" : item.kindDescription)
+
+            return FileInfoDetails(
+                posixPath: path,
+                kind: kind,
+                fileSizeBytes: sizeBytes,
+                createdDateString: createdString,
+                modifiedDateString: modifiedString,
+                permissionsString: permissions,
+                icon: icon
+            )
+        }
     }
 
     private static func formatPermissions(atPath path: String) -> String {

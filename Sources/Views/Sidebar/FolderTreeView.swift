@@ -12,11 +12,11 @@ struct FolderTreeView: View {
 
     private var roots: [FolderTreeNode] {
         var combined = sidebarStore.treeRoots
-        let existingURLs = Set(combined.map { $0.url.standardizedFileURL })
+        let existingPaths = Set(combined.map { $0.url.canonicalFilePath })
 
         for location in sidebarStore.locations {
             let standardized = location.url.standardizedFileURL
-            if !existingURLs.contains(standardized) {
+            if !existingPaths.contains(standardized.canonicalFilePath) {
                 let locked = hasAccess.map { !$0(standardized) } ?? false
                 combined.append(
                     FolderTreeNode(
@@ -65,7 +65,7 @@ private struct FolderTreeRow: View {
     @State private var isHovering: Bool = false
 
     private var isSelected: Bool {
-        node.url.standardizedFileURL == currentURL.standardizedFileURL
+        node.url.canonicalFilePath == currentURL.canonicalFilePath
     }
 
     private var effectiveLocked: Bool {
@@ -181,8 +181,8 @@ private struct FolderTreeRow: View {
     }
 
     private var iconName: String {
-        let path = node.url.standardizedFileURL.path(percentEncoded: false)
-        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
+        let path = node.url.canonicalFilePath
+        let homePath = BuildFlavor.realUserHomeDirectoryURL.canonicalFilePath
         if path == homePath {
             return "house"
         } else if path == "/" {

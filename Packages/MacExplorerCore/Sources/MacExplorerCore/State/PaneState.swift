@@ -29,13 +29,12 @@ public final class PaneState {
         viewMode: ViewMode = .list,
         showHiddenFiles: Bool = false
     ) {
-        self.currentURL = initialURL.standardizedFileURL
+        self.currentURL = Self.normalizedDirectoryURL(initialURL)
         self.accessManager = accessManager
         self.sortSpec = sortSpec
         self.viewMode = viewMode
         self.showHiddenFiles = showHiddenFiles
         refresh()
-        restartWatcher()
     }
 
     public var displayedItems: [FileItem] {
@@ -62,12 +61,12 @@ public final class PaneState {
     }
 
     public var canGoUp: Bool {
-        currentURL.standardizedFileURL.path(percentEncoded: false) != "/"
+        currentURL.canonicalFilePath != "/"
     }
 
     public func navigate(to url: URL, recordHistory: Bool = true, selecting: Set<URL> = []) {
-        let target = url.standardizedFileURL
-        let changedDirectory = target != currentURL
+        let target = Self.normalizedDirectoryURL(url)
+        let changedDirectory = target.canonicalFilePath != currentURL.canonicalFilePath
 
         if recordHistory && changedDirectory {
             backStack.append(currentURL)
@@ -75,7 +74,6 @@ public final class PaneState {
         }
 
         currentURL = target
-        selection = Set(selecting.map(\.standardizedFileURL))
 
         if changedDirectory {
             quickFilter = ""
@@ -83,6 +81,7 @@ public final class PaneState {
         }
 
         refresh()
+        selection = Self.reconcileSelection(selecting, against: allItems)
         if changedDirectory {
             restartWatcher()
         }
@@ -103,8 +102,8 @@ public final class PaneState {
     public func goUp() {
         guard canGoUp else { return }
         let exited = currentURL
-        let parent = currentURL.deletingLastPathComponent().standardizedFileURL
-        guard parent != exited else { return }
+        let parent = Self.normalizedDirectoryURL(currentURL.deletingLastPathComponent())
+        guard parent.canonicalFilePath != exited.canonicalFilePath else { return }
         navigate(to: parent, recordHistory: true, selecting: [exited])
     }
 
@@ -112,6 +111,7 @@ public final class PaneState {
         let scope = accessManager.beginAccess(to: currentURL)
         if accessManager.isSandboxed && scope == nil {
             activeScope = nil
+            watcher?.stop()
             allItems = []
             lastError = "Access not granted for \(currentURL.path(percentEncoded: false))"
             return
@@ -124,6 +124,10 @@ public final class PaneState {
         } catch {
             allItems = []
             lastError = error.localizedDescription
+        }
+
+        if activeScope != nil && watcher?.isRunning != true {
+            restartWatcher()
         }
     }
 
@@ -149,5 +153,27 @@ public final class PaneState {
         }
         watcher = newWatcher
         newWatcher.start()
+    }
+
+    private static func normalizedDirectoryURL(_ url: URL) -> URL {
+        URL(fileURLWithPath: url.canonicalFilePath, isDirectory: true).standardizedFileURL
+    }
+
+    private static func reconcileSelection(_ selecting: Set<URL>, against items: [FileItem]) -> Set<URL> {
+        guard !selecting.isEmpty else { return [] }
+        let desiredPaths = Set(selecting.map(\.canonicalFilePath))
+        var matched: Set<URL> = []
+        var matchedPaths: Set<String> = []
+        for item in items {
+            let path = item.url.canonicalFilePath
+            if desiredPaths.contains(path) {
+                matched.insert(item.url)
+                matchedPaths.insert(path)
+            }
+        }
+        for url in selecting where !matchedPaths.contains(url.canonicalFilePath) {
+            matched.insert(url.standardizedFileURL)
+        }
+        return matched
     }
 }

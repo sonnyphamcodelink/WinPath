@@ -48,7 +48,7 @@ public final class SidebarStore {
            let decoded = try? JSONDecoder().decode([FavoriteItem].self, from: data) {
             self.favorites = decoded
         } else {
-            self.favorites = Self.defaultFavorites(homeDirectory: homeDirectory)
+            self.favorites = Self.defaultFavorites(homeDirectory: homeDirectory, accessManager: accessManager)
         }
 
         self.locations = Self.discoverLocations()
@@ -70,14 +70,14 @@ public final class SidebarStore {
     }
 
     public func unpin(_ url: URL) {
-        let standardized = url.standardizedFileURL
-        favorites.removeAll { $0.url.standardizedFileURL == standardized }
+        let targetPath = url.canonicalFilePath
+        favorites.removeAll { $0.url.canonicalFilePath == targetPath }
         persistFavorites()
     }
 
     public func isPinned(_ url: URL) -> Bool {
-        let standardized = url.standardizedFileURL
-        return favorites.contains { $0.url.standardizedFileURL == standardized }
+        let targetPath = url.canonicalFilePath
+        return favorites.contains { $0.url.canonicalFilePath == targetPath }
     }
 
     public func moveFavorite(fromOffsets source: IndexSet, toOffset destination: Int) {
@@ -104,28 +104,29 @@ public final class SidebarStore {
               let scope = accessManager.beginAccess(to: standardized) else {
             return ([], true)
         }
-        defer { _ = scope }
 
-        do {
-            let items = try DirectoryLoader.loadItems(in: standardized, includeHidden: false)
-            let folders = items
-                .filter(\.isNavigableDirectory)
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                .map { item in
-                    FolderTreeNode(
-                        url: item.url,
-                        name: item.name,
-                        isLocked: !accessManager.hasAccess(to: item.url),
-                        children: nil
-                    )
-                }
-            return (folders, false)
-        } catch let error as CocoaError where error.code == .fileReadNoPermission {
-            return ([], true)
-        } catch let error as POSIXError where error.code == .EACCES || error.code == .EPERM {
-            return ([], true)
-        } catch {
-            return ([], false)
+        return withExtendedLifetime(scope) {
+            do {
+                let items = try DirectoryLoader.loadItems(in: standardized, includeHidden: false)
+                let folders = items
+                    .filter(\.isNavigableDirectory)
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    .map { item in
+                        FolderTreeNode(
+                            url: item.url,
+                            name: item.name,
+                            isLocked: !accessManager.hasAccess(to: item.url),
+                            children: nil
+                        )
+                    }
+                return (folders, false)
+            } catch let error as CocoaError where error.code == .fileReadNoPermission {
+                return ([], true)
+            } catch let error as POSIXError where error.code == .EACCES || error.code == .EPERM {
+                return ([], true)
+            } catch {
+                return ([], false)
+            }
         }
     }
 
@@ -135,18 +136,32 @@ public final class SidebarStore {
         }
     }
 
-    private static func defaultFavorites(homeDirectory: URL) -> [FavoriteItem] {
-        let candidates: [(String, URL, String)] = [
-            ("Home", homeDirectory, "house"),
-            ("Desktop", homeDirectory.appendingPathComponent("Desktop", isDirectory: true), "menubar.dock.rectangle"),
-            ("Documents", homeDirectory.appendingPathComponent("Documents", isDirectory: true), "doc"),
-            ("Downloads", homeDirectory.appendingPathComponent("Downloads", isDirectory: true), "arrow.down.circle"),
-            ("Applications", URL(fileURLWithPath: "/Applications", isDirectory: true), "app.badge")
+    private static func defaultFavorites(
+        homeDirectory: URL,
+        accessManager: AccessManager
+    ) -> [FavoriteItem] {
+        let candidates: [(name: String, url: URL, icon: String, isStandardHomeCandidate: Bool)] = [
+            ("Home", homeDirectory, "house", true),
+            ("Desktop", homeDirectory.appendingPathComponent("Desktop", isDirectory: true), "menubar.dock.rectangle", true),
+            ("Documents", homeDirectory.appendingPathComponent("Documents", isDirectory: true), "doc", true),
+            ("Downloads", homeDirectory.appendingPathComponent("Downloads", isDirectory: true), "arrow.down.circle", true),
+            ("Pictures", homeDirectory.appendingPathComponent("Pictures", isDirectory: true), "photo", true),
+            ("Music", homeDirectory.appendingPathComponent("Music", isDirectory: true), "music.note", true),
+            ("Applications", URL(fileURLWithPath: "/Applications", isDirectory: true), "app.badge", false)
         ]
 
-        return candidates.compactMap { name, url, icon in
+        return candidates.compactMap { name, url, icon, isStandardHomeCandidate in
             let standardized = url.standardizedFileURL
-            guard FileManager.default.fileExists(atPath: standardized.path(percentEncoded: false)) else {
+            if accessManager.isSandboxed && !accessManager.hasAccess(to: standardized) {
+                guard isStandardHomeCandidate else { return nil }
+                return FavoriteItem(name: name, url: standardized, systemImage: icon)
+            }
+
+            let scope = accessManager.beginAccess(to: standardized)
+            let exists = withExtendedLifetime(scope) {
+                FileManager.default.fileExists(atPath: standardized.canonicalFilePath)
+            }
+            guard exists else {
                 return nil
             }
             return FavoriteItem(name: name, url: standardized, systemImage: icon)
@@ -208,6 +223,8 @@ public final class SidebarStore {
         case "desktop": return "menubar.dock.rectangle"
         case "documents": return "doc"
         case "downloads": return "arrow.down.circle"
+        case "pictures": return "photo"
+        case "music": return "music.note"
         case "applications": return "app.badge"
         default: return "folder"
         }

@@ -182,7 +182,7 @@ final class AccessManagerTests: XCTestCase {
         XCTAssertEqual(startedURLs.values.map(\.absoluteString), [unstandardizedResolvedURL.absoluteString])
         XCTAssertEqual(stoppedURLs.values.map(\.absoluteString), [unstandardizedResolvedURL.absoluteString])
 
-        // Also verify after reloading from UserDefaults (loadStoredBookmarksLocked path)
+        // Also verify after reloading from UserDefaults (loadStoredBookmarks path)
         let reloadedStarted = LockedURLArray()
         let reloadedStopped = LockedURLArray()
         let reloaded = SandboxedAccessManager(
@@ -218,6 +218,55 @@ final class AccessManagerTests: XCTestCase {
         XCTAssertEqual(direct.authorizedRoots(), [URL(fileURLWithPath: "/", isDirectory: true)])
         try direct.storeBookmark(for: url)
         direct.removeBookmark(for: url)
+    }
+
+    func testStaleBookmarkRefreshUsesSecurityScope() throws {
+        let rootURL = URL(fileURLWithPath: "/Users/alice/StaleFolder", isDirectory: true)
+        let events = LockedStringArray()
+
+        // Seed stale bookmark data directly in UserDefaults
+        let canonicalKey = rootURL.canonicalFilePath
+        userDefaults.set([canonicalKey: Data("stale".utf8)], forKey: SandboxedAccessManager.defaultStorageKey)
+
+        let manager = SandboxedAccessManager(
+            userDefaults: userDefaults,
+            bookmarkEncoder: { _ in
+                events.append("encode")
+                return Data("refreshed".utf8)
+            },
+            bookmarkResolver: { _ in
+                (rootURL, true)
+            },
+            startAccessing: { _ in
+                events.append("start")
+                return true
+            },
+            stopAccessing: { _ in
+                events.append("stop")
+            }
+        )
+
+        XCTAssertTrue(manager.hasAccess(to: rootURL))
+        XCTAssertEqual(events.values, ["start", "encode", "stop"])
+        let stored = userDefaults.dictionary(forKey: SandboxedAccessManager.defaultStorageKey) as? [String: Data]
+        XCTAssertEqual(stored?[canonicalKey], Data("refreshed".utf8))
+    }
+}
+
+private final class LockedStringArray: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _values: [String] = []
+
+    var values: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _values
+    }
+
+    func append(_ value: String) {
+        lock.lock()
+        _values.append(value)
+        lock.unlock()
     }
 }
 

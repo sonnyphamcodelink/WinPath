@@ -10,17 +10,10 @@ struct SidebarView: View {
     let onToggleTag: (FinderTag) -> Void
     let onRequestSandboxAccess: (URL) -> Void
     var hasAccess: ((URL) -> Bool)? = nil
+    var accessManager: AccessManager? = nil
     var accessRevision: Int = 0
 
-    private var iCloudDriveURL: URL? {
-        let candidate = BuildFlavor.realUserHomeDirectoryURL
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
-            .standardizedFileURL
-        guard FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) else {
-            return nil
-        }
-        return candidate
-    }
+    @State private var iCloudDriveURL: URL? = nil
 
     var body: some View {
         List {
@@ -130,10 +123,27 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .onAppear {
+            refreshICloudDriveURL()
+        }
+        .onChange(of: accessRevision) { _, _ in
+            refreshICloudDriveURL()
+        }
+    }
+
+    private func refreshICloudDriveURL() {
+        let candidate = BuildFlavor.realUserHomeDirectoryURL
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+            .standardizedFileURL
+        let scope = accessManager?.beginAccess(to: candidate)
+        let exists = withExtendedLifetime(scope) {
+            FileManager.default.fileExists(atPath: candidate.canonicalFilePath)
+        }
+        iCloudDriveURL = exists ? candidate : nil
     }
 
     private func isCurrent(_ url: URL) -> Bool {
-        url.standardizedFileURL == currentURL.standardizedFileURL
+        url.canonicalFilePath == currentURL.canonicalFilePath
     }
 
     private func isLocked(_ url: URL) -> Bool {

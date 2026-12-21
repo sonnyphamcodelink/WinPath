@@ -86,11 +86,13 @@ struct ContextMenuBuilder {
 
         menu.addItem(.separator())
 
-        menu.addItem(makeCopyAsPathMenuItem(
-            title: "Copy Current Folder Path",
+        addCopyAsPathMenuItems(
+            into: menu,
+            directTitle: "Copy Current Folder Path",
+            submenuTitle: "Copy Path As…",
             urls: [currentDirectory],
             actions: actions
-        ))
+        )
     }
 
     private static func buildSelectionMenu(
@@ -137,12 +139,14 @@ struct ContextMenuBuilder {
 
         menu.addItem(.separator())
 
-        menu.addItem(makeCopyAsPathMenuItem(
-            title: "Copy as Path",
+        addCopyAsPathMenuItems(
+            into: menu,
+            directTitle: "Copy as Path",
+            submenuTitle: "Copy Path As…",
             urls: targetURLs,
             actions: actions
-        ))
-        menu.addItem(makeNewFileMenuItem(destinationDirectory: targetDirectory, actions: actions))
+        )
+        menu.addItem(makeNewFileMenuItem(destinationDirectory: currentDirectory, actions: actions))
 
         menu.addItem(.separator())
 
@@ -221,15 +225,19 @@ struct ContextMenuBuilder {
         return item
     }
 
-    private static func makeCopyAsPathMenuItem(
-        title: String,
+    private static func addCopyAsPathMenuItems(
+        into menu: NSMenu,
+        directTitle: String,
+        submenuTitle: String,
         urls: [URL],
         actions: FileBrowserActions
-    ) -> NSMenuItem {
-        let item = ClosureMenuItem(title: title) {
+    ) {
+        menu.addItem(ClosureMenuItem(title: directTitle) {
             actions.copyAsPath(urls, .posix)
-        }
-        let submenu = NSMenu(title: title)
+        })
+
+        let submenuItem = NSMenuItem(title: submenuTitle, action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: submenuTitle)
         submenu.autoenablesItems = false
 
         submenu.addItem(ClosureMenuItem(title: "POSIX Path") {
@@ -242,8 +250,8 @@ struct ContextMenuBuilder {
             actions.copyAsPath(urls, .shellEscaped)
         })
 
-        item.submenu = submenu
-        return item
+        submenuItem.submenu = submenu
+        menu.addItem(submenuItem)
     }
 
     private static func makeNewFileMenuItem(

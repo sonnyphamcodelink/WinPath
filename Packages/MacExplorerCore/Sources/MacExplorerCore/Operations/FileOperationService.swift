@@ -309,6 +309,36 @@ public struct FileOperationService: Sendable {
         return .tags(url: source, previous: previous, updated: updated)
     }
 
+    public func setTag(_ tag: FinderTag, enabled: Bool, on url: URL) throws -> UndoableOperation {
+        let source = url.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            throw FileOperationError.sourceMissing(url)
+        }
+        let previous = try readRawTagNames(on: source)
+        let targetLower = tag.rawValue.lowercased()
+
+        var updated = previous
+        if enabled {
+            let alreadyPresent = previous.contains { raw in
+                let base = raw.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? raw
+                return base.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == targetLower
+            }
+            if !alreadyPresent {
+                updated.append(tag.finderName)
+            }
+        } else {
+            updated.removeAll { raw in
+                let base = raw.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? raw
+                return base.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == targetLower
+            }
+        }
+
+        if updated != previous {
+            try writeRawTagNames(updated, on: source)
+        }
+        return .tags(url: source, previous: previous, updated: updated)
+    }
+
     public func toggleTag(_ tag: FinderTag, on url: URL) throws -> UndoableOperation {
         let source = url.standardizedFileURL
         guard FileManager.default.fileExists(atPath: source.path) else {

@@ -45,7 +45,7 @@ public final class SandboxedAccessManager: AccessManager, @unchecked Sendable {
         self.bookmarkResolver = bookmarkResolver
         self.startAccessing = startAccessing
         self.stopAccessing = stopAccessing
-        loadStoredBookmarksLocked()
+        loadStoredBookmarks()
     }
 
     public var isSandboxed: Bool { true }
@@ -134,7 +134,7 @@ public final class SandboxedAccessManager: AccessManager, @unchecked Sendable {
         return bestMatch?.root
     }
 
-    private func loadStoredBookmarksLocked() {
+    private func loadStoredBookmarks() {
         lock.lock()
         defer { lock.unlock() }
 
@@ -154,12 +154,17 @@ public final class SandboxedAccessManager: AccessManager, @unchecked Sendable {
             let canonicalKey = Self.canonicalPath(for: resolvedURL)
             loaded[canonicalKey] = resolvedURL
 
-            if resolved.isStale, let refreshed = try? bookmarkEncoder(resolvedURL) {
-                stored[canonicalKey] = refreshed
-                if key != canonicalKey {
-                    stored.removeValue(forKey: key)
+            if resolved.isStale {
+                if startAccessing(resolvedURL) {
+                    defer { stopAccessing(resolvedURL) }
+                    if let refreshed = try? bookmarkEncoder(resolvedURL) {
+                        stored[canonicalKey] = refreshed
+                        if key != canonicalKey {
+                            stored.removeValue(forKey: key)
+                        }
+                        updatedStorage = true
+                    }
                 }
-                updatedStorage = true
             }
         }
 
@@ -170,10 +175,6 @@ public final class SandboxedAccessManager: AccessManager, @unchecked Sendable {
     }
 
     private static func canonicalPath(for url: URL) -> String {
-        var path = url.standardizedFileURL.path(percentEncoded: false)
-        while path.count > 1 && path.hasSuffix("/") {
-            path.removeLast()
-        }
-        return path
+        url.canonicalFilePath
     }
 }

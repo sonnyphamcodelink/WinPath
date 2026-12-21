@@ -26,6 +26,10 @@ public final class DirectoryWatcher: @unchecked Sendable {
         stop()
     }
 
+    public var isRunning: Bool {
+        isActive()
+    }
+
     public func start() {
         lock.lock()
         if source != nil {

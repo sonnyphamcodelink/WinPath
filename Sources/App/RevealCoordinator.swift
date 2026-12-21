@@ -13,31 +13,51 @@ final class RevealCoordinator {
         let openIfSingleDirectory: Bool
     }
 
-    private var handler: (([URL], Bool) -> Void)?
-    private var pendingRequest: PendingRequest?
+    private struct RegisteredHandler {
+        let id: UUID
+        let handler: ([URL], Bool) -> Void
+    }
+
+    private static let allowedURLHosts: Set<String> = ["reveal", "open", ""]
+
+    private var handlers: [RegisteredHandler] = []
+    private var pendingRequests: [PendingRequest] = []
 
     private init() {}
 
-    func registerHandler(_ handler: @escaping ([URL], Bool) -> Void) {
-        self.handler = handler
-        if let pending = pendingRequest {
-            pendingRequest = nil
-            handler(pending.urls, pending.openIfSingleDirectory)
+    @discardableResult
+    func registerHandler(_ handler: @escaping ([URL], Bool) -> Void) -> UUID {
+        let id = UUID()
+        handlers.append(RegisteredHandler(id: id, handler: handler))
+
+        if !pendingRequests.isEmpty {
+            let queued = pendingRequests
+            pendingRequests.removeAll()
+            for pending in queued {
+                handler(pending.urls, pending.openIfSingleDirectory)
+            }
         }
+        return id
+    }
+
+    func unregisterHandler(_ id: UUID) {
+        handlers.removeAll { $0.id == id }
     }
 
     func reveal(urls: [URL], openIfSingleDirectory: Bool = false) {
-        let normalized = urls.map(\.standardizedFileURL)
+        let normalized = urls.map(\.canonicalFileURL)
         guard !normalized.isEmpty else { return }
 
         NSApp.activate(ignoringOtherApps: true)
 
-        if let handler {
-            handler(normalized, openIfSingleDirectory)
+        if let activeHandler = handlers.last?.handler {
+            activeHandler(normalized, openIfSingleDirectory)
         } else {
-            pendingRequest = PendingRequest(
-                urls: normalized,
-                openIfSingleDirectory: openIfSingleDirectory
+            pendingRequests.append(
+                PendingRequest(
+                    urls: normalized,
+                    openIfSingleDirectory: openIfSingleDirectory
+                )
             )
         }
     }
@@ -53,6 +73,10 @@ final class RevealCoordinator {
         }
 
         let host = components.host?.lowercased() ?? ""
+        guard Self.allowedURLHosts.contains(host) else {
+            return false
+        }
+
         let queryItems = components.queryItems ?? []
 
         var paths: [String] = []
@@ -74,10 +98,11 @@ final class RevealCoordinator {
             }
         }
 
+        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
         let resolvedURLs: [URL] = paths.compactMap { rawPath in
-            let normalized = PathNormalizer.normalize(rawPath, relativeTo: nil)
+            let normalized = PathNormalizer.normalize(rawPath, relativeTo: nil, homeDirectory: homePath)
             guard !normalized.isEmpty else { return nil }
-            return URL(fileURLWithPath: normalized).standardizedFileURL
+            return URL(fileURLWithPath: normalized).canonicalFileURL
         }
 
         guard !resolvedURLs.isEmpty else {
@@ -97,15 +122,23 @@ final class RevealCoordinator {
 
         guard !lines.isEmpty else { return false }
 
+        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
         var resolvedURLs: [URL] = []
         for line in lines {
-            switch PathResolver.resolve(line, relativeTo: nil) {
-            case let .directory(url):
-                resolvedURLs.append(url)
-            case let .launchableFile(url):
-                resolvedURLs.append(url)
-            case .notFound:
-                continue
+            if BuildFlavor.isAppStore {
+                let normalized = PathNormalizer.normalize(line, relativeTo: nil, homeDirectory: homePath)
+                if normalized.hasPrefix("/") {
+                    resolvedURLs.append(URL(fileURLWithPath: normalized).canonicalFileURL)
+                }
+            } else {
+                switch PathResolver.resolve(line, relativeTo: nil, homeDirectory: homePath) {
+                case let .directory(url):
+                    resolvedURLs.append(url.canonicalFileURL)
+                case let .launchableFile(url):
+                    resolvedURLs.append(url.canonicalFileURL)
+                case .notFound:
+                    continue
+                }
             }
         }
 

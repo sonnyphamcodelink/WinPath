@@ -11,16 +11,19 @@ struct ConflictPrompt: Identifiable, Sendable {
 
 struct ConflictSheetView: View {
     let prompt: ConflictPrompt
+    let accessManager: AccessManager
     let onResolve: (ConflictDecision) -> Void
 
     @State private var applyToAll = false
+    @State private var loadedSourceMeta: ConflictItemMetadata?
+    @State private var loadedDestinationMeta: ConflictItemMetadata?
 
     private var sourceMeta: ConflictItemMetadata {
-        ConflictItemMetadata.load(for: prompt.sourceURL)
+        loadedSourceMeta ?? ConflictItemMetadata.placeholder(for: prompt.sourceURL)
     }
 
     private var destinationMeta: ConflictItemMetadata {
-        ConflictItemMetadata.load(for: prompt.destinationURL)
+        loadedDestinationMeta ?? ConflictItemMetadata.placeholder(for: prompt.destinationURL)
     }
 
     var body: some View {
@@ -74,6 +77,10 @@ struct ConflictSheetView: View {
         .padding(20)
         .frame(width: 520)
         .interactiveDismissDisabled(true)
+        .task(id: prompt.id) {
+            loadedSourceMeta = ConflictItemMetadata.load(for: prompt.sourceURL, accessManager: accessManager)
+            loadedDestinationMeta = ConflictItemMetadata.load(for: prompt.destinationURL, accessManager: accessManager)
+        }
     }
 }
 
@@ -159,44 +166,62 @@ private struct ConflictItemMetadata {
     let formattedModifiedDate: String
     let icon: NSImage
 
-    static func load(for url: URL) -> ConflictItemMetadata {
+    static func placeholder(for url: URL) -> ConflictItemMetadata {
         let standardized = url.standardizedFileURL
-        let keys: Set<URLResourceKey> = [
-            .isDirectoryKey,
-            .isPackageKey,
-            .fileSizeKey,
-            .contentModificationDateKey,
-            .localizedTypeDescriptionKey
-        ]
-        let values = try? standardized.resourceValues(forKeys: keys)
-        let isDirectory = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
-
-        let formattedSize: String
-        if isDirectory {
-            formattedSize = "Folder"
-        } else if let byteCount = values?.fileSize {
-            formattedSize = ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file)
-        } else {
-            formattedSize = "--"
-        }
-
-        let formattedDate: String
-        if let modified = values?.contentModificationDate {
-            formattedDate = modified.formatted(date: .abbreviated, time: .shortened)
-        } else {
-            formattedDate = "--"
-        }
-
-        let icon = NSWorkspace.shared.icon(forFile: standardized.path(percentEncoded: false))
-        icon.size = NSSize(width: 32, height: 32)
-
+        let icon = NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
+            ?? NSImage(size: NSSize(width: 32, height: 32))
         return ConflictItemMetadata(
             name: standardized.lastPathComponent,
-            parentPath: standardized.deletingLastPathComponent().path(percentEncoded: false),
-            kind: values?.localizedTypeDescription ?? (isDirectory ? "Folder" : "Document"),
-            formattedSize: formattedSize,
-            formattedModifiedDate: formattedDate,
+            parentPath: standardized.deletingLastPathComponent().canonicalFilePath,
+            kind: "Item",
+            formattedSize: "--",
+            formattedModifiedDate: "--",
             icon: icon
         )
+    }
+
+    static func load(for url: URL, accessManager: AccessManager) -> ConflictItemMetadata {
+        let standardized = url.standardizedFileURL
+        let scope = accessManager.beginAccess(to: standardized)
+
+        return withExtendedLifetime(scope) {
+            let keys: Set<URLResourceKey> = [
+                .isDirectoryKey,
+                .isPackageKey,
+                .fileSizeKey,
+                .contentModificationDateKey
+            ]
+            let values = try? standardized.resourceValues(forKeys: keys)
+            let localizedType = (try? standardized.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
+            let isDirectory = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
+
+            let formattedSize: String
+            if isDirectory {
+                formattedSize = "Folder"
+            } else if let byteCount = values?.fileSize {
+                formattedSize = ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file)
+            } else {
+                formattedSize = "--"
+            }
+
+            let formattedDate: String
+            if let modified = values?.contentModificationDate {
+                formattedDate = modified.formatted(date: .abbreviated, time: .shortened)
+            } else {
+                formattedDate = "--"
+            }
+
+            let icon = NSWorkspace.shared.icon(forFile: standardized.canonicalFilePath)
+            icon.size = NSSize(width: 32, height: 32)
+
+            return ConflictItemMetadata(
+                name: standardized.lastPathComponent,
+                parentPath: standardized.deletingLastPathComponent().canonicalFilePath,
+                kind: localizedType ?? (isDirectory ? "Folder" : "Document"),
+                formattedSize: formattedSize,
+                formattedModifiedDate: formattedDate,
+                icon: icon
+            )
+        }
     }
 }

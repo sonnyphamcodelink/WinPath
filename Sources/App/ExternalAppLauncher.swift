@@ -41,8 +41,11 @@ struct ExternalAppLauncher {
     }
 
     static func isDefaultFileViewer() -> Bool {
-        let globalDomain = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)
-        let configuredViewer = globalDomain?["NSFileViewer"] as? String
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        let configuredViewer = CFPreferencesCopyAppValue(
+            "NSFileViewer" as CFString,
+            kCFPreferencesAnyApplication
+        ) as? String
         return configuredViewer == currentBundleIdentifier
     }
 

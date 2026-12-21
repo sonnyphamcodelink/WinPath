@@ -1,14 +1,27 @@
 import Foundation
 
-public final class AccessScope: Sendable {
+public final class AccessScope: @unchecked Sendable {
+    private let lock = NSLock()
     private let cleanup: @Sendable () -> Void
+    private var hasEnded = false
 
     public init(cleanup: @escaping @Sendable () -> Void = {}) {
         self.cleanup = cleanup
     }
 
+    public func endAccess() {
+        lock.lock()
+        let shouldRun = !hasEnded
+        hasEnded = true
+        lock.unlock()
+
+        if shouldRun {
+            cleanup()
+        }
+    }
+
     deinit {
-        cleanup()
+        endAccess()
     }
 }
 

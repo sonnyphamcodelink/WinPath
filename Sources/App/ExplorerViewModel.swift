@@ -118,10 +118,16 @@ extension FocusedValues {
 @MainActor
 @Observable
 final class ExplorerViewModel {
+    enum AddressBarSubmitResult {
+        case handled
+        case notFound(String)
+    }
+
     enum PostAccessAction {
         case navigateDirectory(URL)
         case launchFile(URL)
         case revealURLs([URL], openIfSingleDirectory: Bool)
+        case openAddressBarPath(rawInput: String, revealInParent: Bool)
     }
 
     let sharedState: SharedAppState
@@ -148,6 +154,7 @@ final class ExplorerViewModel {
     private(set) var pasteboardRevision: Int = 0
 
     private var hasCheckedInitialOnboarding = false
+    private var revealHandlerID: UUID? = nil
     private var conflictContinuation: CheckedContinuation<ConflictDecision, Never>? = nil
     private var activeOperationTask: Task<Void, Never>? = nil
     private var progressDelayTask: Task<Void, Never>? = nil
@@ -197,8 +204,9 @@ final class ExplorerViewModel {
 
     var selectedItems: [FileItem] {
         guard !paneState.selection.isEmpty else { return [] }
+        let selectedPaths = Set(paneState.selection.map(\.canonicalFilePath))
         return paneState.displayedItems.filter {
-            paneState.selection.contains($0.url.standardizedFileURL)
+            selectedPaths.contains($0.url.canonicalFilePath)
         }
     }
 
@@ -244,21 +252,26 @@ final class ExplorerViewModel {
         _ = getInfoRevision
         guard let infoItem = getInfoItem else { return [] }
         let targetURL = infoItem.url.standardizedFileURL
-        if let liveItem = paneState.allItems.first(where: { $0.url.standardizedFileURL == targetURL }) {
+        let targetPath = targetURL.canonicalFilePath
+        if let liveItem = paneState.allItems.first(where: { $0.url.canonicalFilePath == targetPath }) {
             return liveItem.tags
         }
         let scope = accessManager.beginAccess(to: targetURL)
-        defer { _ = scope }
-        var freshURL = URL(fileURLWithPath: targetURL.path(percentEncoded: false))
-        freshURL.removeCachedResourceValue(forKey: .tagNamesKey)
-        let names = (try? freshURL.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
-        return FinderTag.from(finderTagNames: names)
+        return withExtendedLifetime(scope) {
+            var freshURL = URL(fileURLWithPath: targetPath)
+            freshURL.removeCachedResourceValue(forKey: .tagNamesKey)
+            let names = (try? freshURL.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+            return FinderTag.from(finderTagNames: names)
+        }
     }
 
     // MARK: - Lifecycle & Sync
 
     func handleWindowAppear() {
-        RevealCoordinator.shared.registerHandler { [weak self] urls, openIfSingleDirectory in
+        if let existingID = revealHandlerID {
+            RevealCoordinator.shared.unregisterHandler(existingID)
+        }
+        revealHandlerID = RevealCoordinator.shared.registerHandler { [weak self] urls, openIfSingleDirectory in
             self?.handleReveal(urls: urls, openIfSingleDirectory: openIfSingleDirectory)
         }
 
@@ -270,6 +283,14 @@ final class ExplorerViewModel {
         }
 
         refreshPasteboardState()
+    }
+
+    func handleWindowDisappear() {
+        if let id = revealHandlerID {
+            RevealCoordinator.shared.unregisterHandler(id)
+            revealHandlerID = nil
+        }
+        cancelCurrentOperation()
     }
 
     func refreshPasteboardState() {
@@ -316,8 +337,93 @@ final class ExplorerViewModel {
             return
         }
         let scope = accessManager.beginAccess(to: target)
-        defer { _ = scope }
-        ExternalAppLauncher.openFile(target)
+        withExtendedLifetime(scope) {
+            ExternalAppLauncher.openFile(target)
+        }
+    }
+
+    func autocompleteAddressBar(for input: String) -> [URL] {
+        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
+        let normalized = PathNormalizer.normalize(
+            input,
+            relativeTo: paneState.currentURL,
+            homeDirectory: homePath
+        )
+
+        var scopeTargets: [URL] = [paneState.currentURL]
+        if !normalized.isEmpty {
+            let candidateURL = URL(fileURLWithPath: normalized)
+            scopeTargets.append(candidateURL)
+            scopeTargets.append(candidateURL.deletingLastPathComponent())
+        }
+
+        let scopes = beginAccessScopes(for: scopeTargets)
+        return withExtendedLifetime(scopes) {
+            PathAutocomplete.suggestions(
+                for: input,
+                relativeTo: paneState.currentURL,
+                homeDirectory: homePath,
+                includeHidden: paneState.showHiddenFiles,
+                limit: 10
+            )
+        }
+    }
+
+    func isNavigableDirectory(_ url: URL) -> Bool {
+        let target = url.standardizedFileURL
+        let scope = accessManager.beginAccess(to: target)
+        return withExtendedLifetime(scope) {
+            let values = try? target.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            return (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
+        }
+    }
+
+    func submitAddressBarPath(_ rawInput: String, revealInParent: Bool) -> AddressBarSubmitResult {
+        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
+        let normalized = PathNormalizer.normalize(
+            rawInput,
+            relativeTo: paneState.currentURL,
+            homeDirectory: homePath
+        )
+        guard !normalized.isEmpty else {
+            return .notFound(rawInput)
+        }
+
+        let candidateURL = URL(fileURLWithPath: normalized).standardizedFileURL
+        if accessManager.isSandboxed && !accessManager.hasAccess(to: candidateURL) {
+            requestSandboxAccess(
+                for: candidateURL,
+                retryAction: .openAddressBarPath(rawInput: rawInput, revealInParent: revealInParent)
+            )
+            return .handled
+        }
+
+        let scopes = beginAccessScopes(for: [candidateURL, paneState.currentURL])
+        let resolution = withExtendedLifetime(scopes) {
+            PathResolver.resolve(
+                rawInput,
+                relativeTo: paneState.currentURL,
+                homeDirectory: homePath
+            )
+        }
+
+        switch resolution {
+        case let .directory(dirURL):
+            navigate(to: dirURL)
+            return .handled
+
+        case let .launchableFile(fileURL):
+            if revealInParent {
+                revealFile(fileURL)
+            } else {
+                launchFile(fileURL)
+            }
+            return .handled
+
+        case let .notFound(normalizedPath):
+            let displayPath = normalizedPath.isEmpty ? rawInput : normalizedPath
+            return .notFound(displayPath)
+        }
     }
 
     func revealFile(_ fileURL: URL) {
@@ -374,19 +480,20 @@ final class ExplorerViewModel {
               let scope = accessManager.beginAccess(to: standardized) else {
             return []
         }
-        defer { _ = scope }
 
-        guard let items = try? DirectoryLoader.loadItems(
-            in: standardized,
-            includeHidden: paneState.showHiddenFiles
-        ) else {
-            return []
+        return withExtendedLifetime(scope) {
+            guard let items = try? DirectoryLoader.loadItems(
+                in: standardized,
+                includeHidden: paneState.showHiddenFiles
+            ) else {
+                return []
+            }
+
+            return items
+                .filter(\.isNavigableDirectory)
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                .map(\.url)
         }
-
-        return items
-            .filter(\.isNavigableDirectory)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            .map(\.url)
     }
 
     // MARK: - Sandbox Access & Onboarding
@@ -461,15 +568,33 @@ final class ExplorerViewModel {
                     case let .launchFile(fileURL):
                         if self.accessManager.hasAccess(to: fileURL) {
                             let scope = self.accessManager.beginAccess(to: fileURL)
-                            defer { _ = scope }
-                            ExternalAppLauncher.openFile(fileURL)
+                            withExtendedLifetime(scope) {
+                                ExternalAppLauncher.openFile(fileURL)
+                            }
                         } else {
                             self.paneState.navigate(to: chosenURL)
                         }
                     case let .revealURLs(urls, openIfSingleDirectory):
                         if let first = urls.first,
-                           self.accessManager.hasAccess(to: first.deletingLastPathComponent()) {
+                           self.accessManager.hasAccess(to: first.deletingLastPathComponent())
+                           || (openIfSingleDirectory && urls.count == 1 && self.accessManager.hasAccess(to: first)) {
                             self.performReveal(urls: urls, openIfSingleDirectory: openIfSingleDirectory)
+                        } else {
+                            self.paneState.navigate(to: chosenURL)
+                        }
+                    case let .openAddressBarPath(rawInput, revealInParent):
+                        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
+                        let normalized = PathNormalizer.normalize(
+                            rawInput,
+                            relativeTo: self.paneState.currentURL,
+                            homeDirectory: homePath
+                        )
+                        let candidate = URL(fileURLWithPath: normalized).standardizedFileURL
+                        if !normalized.isEmpty && self.accessManager.hasAccess(to: candidate) {
+                            let result = self.submitAddressBarPath(rawInput, revealInParent: revealInParent)
+                            if case let .notFound(missingPath) = result {
+                                self.reportError("Path not found: \(missingPath)")
+                            }
                         } else {
                             self.paneState.navigate(to: chosenURL)
                         }
@@ -535,16 +660,25 @@ final class ExplorerViewModel {
     func handleReveal(urls: [URL], openIfSingleDirectory: Bool) {
         guard let first = urls.first else { return }
 
+        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
         let targetCheckURL: URL
         if urls.count == 1 && openIfSingleDirectory {
-            let scopes = beginAccessScopes(for: [first])
-            let resolution = withExtendedLifetime(scopes) {
-                PathResolver.resolve(first.path(percentEncoded: false), relativeTo: nil)
-            }
-            if case let .directory(dirURL) = resolution {
-                targetCheckURL = dirURL
+            if accessManager.isSandboxed && !accessManager.hasAccess(to: first) {
+                targetCheckURL = first.standardizedFileURL
             } else {
-                targetCheckURL = first.deletingLastPathComponent().standardizedFileURL
+                let scopes = beginAccessScopes(for: [first])
+                let resolution = withExtendedLifetime(scopes) {
+                    PathResolver.resolve(
+                        first.path(percentEncoded: false),
+                        relativeTo: nil,
+                        homeDirectory: homePath
+                    )
+                }
+                if case let .directory(dirURL) = resolution {
+                    targetCheckURL = dirURL
+                } else {
+                    targetCheckURL = first.deletingLastPathComponent().standardizedFileURL
+                }
             }
         } else {
             targetCheckURL = first.deletingLastPathComponent().standardizedFileURL
@@ -564,10 +698,15 @@ final class ExplorerViewModel {
     private func performReveal(urls: [URL], openIfSingleDirectory: Bool) {
         guard let first = urls.first else { return }
 
+        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
         if urls.count == 1, openIfSingleDirectory {
             let scopes = beginAccessScopes(for: [first])
             let resolution = withExtendedLifetime(scopes) {
-                PathResolver.resolve(first.path(percentEncoded: false), relativeTo: nil)
+                PathResolver.resolve(
+                    first.path(percentEncoded: false),
+                    relativeTo: nil,
+                    homeDirectory: homePath
+                )
             }
             if case let .directory(dirURL) = resolution {
                 paneState.navigate(to: dirURL)
@@ -576,7 +715,7 @@ final class ExplorerViewModel {
         }
 
         let parentURL = first.deletingLastPathComponent().standardizedFileURL
-        let selectionSet = Set(urls.map(\.standardizedFileURL))
+        let selectionSet = Set(urls.map(\.canonicalFileURL))
         paneState.navigate(to: parentURL, selecting: selectionSet)
     }
 
@@ -599,16 +738,17 @@ final class ExplorerViewModel {
 
     func renameItem(_ item: FileItem, to newName: String) {
         let scopes = beginAccessScopes(for: [item.url])
-        defer { _ = scopes }
-        do {
-            let result = try fileOperations.rename(item: item.url, to: newName)
-            if result.newURL.standardizedFileURL != item.url.standardizedFileURL {
-                undoHistory.record(result.undo)
+        withExtendedLifetime(scopes) {
+            do {
+                let result = try fileOperations.rename(item: item.url, to: newName)
+                if result.newURL.canonicalFilePath != item.url.canonicalFilePath {
+                    undoHistory.record(result.undo)
+                }
+                paneState.selection = [result.newURL.standardizedFileURL]
+                paneState.refresh()
+            } catch {
+                reportError(error.localizedDescription)
             }
-            paneState.selection = [result.newURL.standardizedFileURL]
-            paneState.refresh()
-        } catch {
-            reportError(error.localizedDescription)
         }
     }
 
@@ -701,15 +841,16 @@ final class ExplorerViewModel {
         guard !items.isEmpty else { return }
         let urls = items.map(\.url)
         let scopes = beginAccessScopes(for: urls)
-        defer { _ = scopes }
 
-        do {
-            let undoOp = try fileOperations.moveToTrash(items: urls)
-            undoHistory.record(undoOp)
-            paneState.selection = []
-            paneState.refresh()
-        } catch {
-            reportError(error.localizedDescription)
+        withExtendedLifetime(scopes) {
+            do {
+                let undoOp = try fileOperations.moveToTrash(items: urls)
+                undoHistory.record(undoOp)
+                paneState.selection = []
+                paneState.refresh()
+            } catch {
+                reportError(error.localizedDescription)
+            }
         }
     }
 
@@ -739,46 +880,49 @@ final class ExplorerViewModel {
 
         let urls = items.map(\.url)
         let scopes = beginAccessScopes(for: urls)
-        defer { _ = scopes }
 
-        do {
-            try fileOperations.permanentlyDelete(items: urls)
-            paneState.selection = []
-            paneState.refresh()
-        } catch {
-            reportError(error.localizedDescription)
+        withExtendedLifetime(scopes) {
+            do {
+                try fileOperations.permanentlyDelete(items: urls)
+                paneState.selection = []
+                paneState.refresh()
+            } catch {
+                reportError(error.localizedDescription)
+            }
         }
     }
 
     func createNewFolder(in directory: URL? = nil) {
         let targetDir = (directory ?? paneState.currentURL).standardizedFileURL
         let scopes = beginAccessScopes(for: [targetDir])
-        defer { _ = scopes }
 
-        do {
-            let created = try fileOperations.createFolder(in: targetDir)
-            undoHistory.record(created.undo)
-            paneState.refresh()
-            paneState.selection = [created.url.standardizedFileURL]
-            renameRequestURL = created.url.standardizedFileURL
-        } catch {
-            reportError(error.localizedDescription)
+        withExtendedLifetime(scopes) {
+            do {
+                let created = try fileOperations.createFolder(in: targetDir)
+                undoHistory.record(created.undo)
+                paneState.refresh()
+                paneState.selection = [created.url.standardizedFileURL]
+                renameRequestURL = created.url.standardizedFileURL
+            } catch {
+                reportError(error.localizedDescription)
+            }
         }
     }
 
     func createNewFile(in directory: URL? = nil, template: NewFileTemplate) {
         let targetDir = (directory ?? paneState.currentURL).standardizedFileURL
         let scopes = beginAccessScopes(for: [targetDir])
-        defer { _ = scopes }
 
-        do {
-            let created = try fileOperations.createFile(in: targetDir, template: template)
-            undoHistory.record(created.undo)
-            paneState.refresh()
-            paneState.selection = [created.url.standardizedFileURL]
-            renameRequestURL = created.url.standardizedFileURL
-        } catch {
-            reportError(error.localizedDescription)
+        withExtendedLifetime(scopes) {
+            do {
+                let created = try fileOperations.createFile(in: targetDir, template: template)
+                undoHistory.record(created.undo)
+                paneState.refresh()
+                paneState.selection = [created.url.standardizedFileURL]
+                renameRequestURL = created.url.standardizedFileURL
+            } catch {
+                reportError(error.localizedDescription)
+            }
         }
     }
 
@@ -798,15 +942,21 @@ final class ExplorerViewModel {
 
     func openInTerminal(_ url: URL? = nil) {
         let target = (url ?? paneState.currentURL).standardizedFileURL
-        if !ExternalAppLauncher.openFolder(target, inAppWithBundleID: preferences.preferredTerminalBundleID) {
-            _ = ExternalAppLauncher.openFolder(target, inAppWithBundleID: "com.apple.Terminal")
+        let scope = accessManager.beginAccess(to: target)
+        withExtendedLifetime(scope) {
+            if !ExternalAppLauncher.openFolder(target, inAppWithBundleID: preferences.preferredTerminalBundleID) {
+                _ = ExternalAppLauncher.openFolder(target, inAppWithBundleID: "com.apple.Terminal")
+            }
         }
     }
 
     func openInEditor(_ url: URL? = nil) {
         let target = (url ?? paneState.currentURL).standardizedFileURL
-        if !ExternalAppLauncher.openFolder(target, inAppWithBundleID: preferences.preferredEditorBundleID) {
-            _ = ExternalAppLauncher.openFolder(target, inAppWithBundleID: "com.apple.TextEdit")
+        let scope = accessManager.beginAccess(to: target)
+        withExtendedLifetime(scope) {
+            if !ExternalAppLauncher.openFolder(target, inAppWithBundleID: preferences.preferredEditorBundleID) {
+                _ = ExternalAppLauncher.openFolder(target, inAppWithBundleID: "com.apple.TextEdit")
+            }
         }
     }
 
@@ -829,19 +979,26 @@ final class ExplorerViewModel {
         }
 
         let desiredArchive = destDir.appendingPathComponent("\(baseName).zip")
-        let archiveURL = UniqueNameGenerator.nextAvailableURL(for: desiredArchive)
 
         startTrackedOperation(
             initialSummary: OperationProgressSummary(
                 title: "Compressing…",
-                detail: archiveURL.lastPathComponent,
+                detail: desiredArchive.lastPathComponent,
                 fractionCompleted: 0,
                 canCancel: true
             )
         ) { [weak self] operationID in
             guard let self else { return }
             let scopes = self.beginAccessScopes(for: urls + [destDir])
-            defer { _ = scopes }
+            defer {
+                for scope in scopes {
+                    scope.endAccess()
+                }
+            }
+
+            let archiveURL = withExtendedLifetime(scopes) {
+                UniqueNameGenerator.nextAvailableURL(for: desiredArchive)
+            }
 
             let onProgress: @Sendable (OperationProgress) -> Void = { [weak self] progress in
                 let fraction = progress.totalItems > 0
@@ -897,23 +1054,20 @@ final class ExplorerViewModel {
     func toggleTag(_ tag: FinderTag, on items: [FileItem]) {
         guard !items.isEmpty else { return }
         let scopes = beginAccessScopes(for: items.map(\.url))
-        defer { _ = scopes }
 
-        let allHaveTag = items.allSatisfy { $0.tags.contains(tag) }
+        let shouldEnable = !items.allSatisfy { $0.tags.contains(tag) }
         var hadError: Error?
 
-        for item in items {
-            var updated = item.tags
-            if allHaveTag {
-                updated.removeAll { $0 == tag }
-            } else if !updated.contains(tag) {
-                updated.append(tag)
-            }
-            do {
-                let undoOp = try fileOperations.setTags(updated, on: item.url)
-                undoHistory.record(undoOp)
-            } catch {
-                hadError = error
+        withExtendedLifetime(scopes) {
+            for item in items {
+                do {
+                    let undoOp = try fileOperations.setTag(tag, enabled: shouldEnable, on: item.url)
+                    if case let .tags(_, previous, updated) = undoOp, previous != updated {
+                        undoHistory.record(undoOp)
+                    }
+                } catch {
+                    hadError = error
+                }
             }
         }
 
@@ -927,15 +1081,16 @@ final class ExplorerViewModel {
     func toggleTagFromGetInfo(_ tag: FinderTag) {
         guard let item = getInfoItem else { return }
         let scopes = beginAccessScopes(for: [item.url])
-        defer { _ = scopes }
 
-        do {
-            let undoOp = try fileOperations.toggleTag(tag, on: item.url)
-            undoHistory.record(undoOp)
-            paneState.refresh()
-            getInfoRevision &+= 1
-        } catch {
-            reportError(error.localizedDescription)
+        withExtendedLifetime(scopes) {
+            do {
+                let undoOp = try fileOperations.toggleTag(tag, on: item.url)
+                undoHistory.record(undoOp)
+                paneState.refresh()
+                getInfoRevision &+= 1
+            } catch {
+                reportError(error.localizedDescription)
+            }
         }
     }
 
@@ -969,30 +1124,32 @@ final class ExplorerViewModel {
     func undo() {
         guard let operation = undoHistory.popUndo() else { return }
         let scopes = beginAccessScopes(for: Self.involvedURLs(for: operation))
-        defer { _ = scopes }
 
-        do {
-            let inverse = try fileOperations.undo(operation)
-            undoHistory.pushRedo(inverse)
-            paneState.refresh()
-            getInfoRevision &+= 1
-        } catch {
-            reportError("Unable to undo: \(error.localizedDescription)")
+        withExtendedLifetime(scopes) {
+            do {
+                let inverse = try fileOperations.undo(operation)
+                undoHistory.pushRedo(inverse)
+                paneState.refresh()
+                getInfoRevision &+= 1
+            } catch {
+                reportError("Unable to undo: \(error.localizedDescription)")
+            }
         }
     }
 
     func redo() {
         guard let operation = undoHistory.popRedo() else { return }
         let scopes = beginAccessScopes(for: Self.involvedURLs(for: operation))
-        defer { _ = scopes }
 
-        do {
-            let inverse = try fileOperations.undo(operation)
-            undoHistory.pushUndo(inverse)
-            paneState.refresh()
-            getInfoRevision &+= 1
-        } catch {
-            reportError("Unable to redo: \(error.localizedDescription)")
+        withExtendedLifetime(scopes) {
+            do {
+                let inverse = try fileOperations.undo(operation)
+                undoHistory.pushUndo(inverse)
+                paneState.refresh()
+                getInfoRevision &+= 1
+            } catch {
+                reportError("Unable to redo: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -1108,7 +1265,11 @@ final class ExplorerViewModel {
         ) { [weak self] operationID in
             guard let self else { return }
             let scopes = self.beginAccessScopes(for: urls + [standardizedDest])
-            defer { _ = scopes }
+            defer {
+                for scope in scopes {
+                    scope.endAccess()
+                }
+            }
 
             let onConflict: ConflictPromptHandler = { [weak self] source, dest in
                 guard let self else {

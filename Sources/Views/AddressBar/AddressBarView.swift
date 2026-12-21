@@ -6,24 +6,28 @@ import SwiftUI
 struct AddressBarView: View {
     let currentURL: URL
     @Binding var isEditing: Bool
-    let showHiddenFiles: Bool
     let onNavigateDirectory: (URL) -> Void
-    let onLaunchFile: (URL) -> Void
-    let onRevealFile: (URL) -> Void
     let onRequestSandboxAccess: (URL) -> Void
     let loadSubfolders: (URL) -> [URL]
+    let autocompletePaths: (String) -> [URL]
+    let submitPath: (_ rawInput: String, _ revealInParent: Bool) -> ExplorerViewModel.AddressBarSubmitResult
+    let isNavigableDirectory: (URL) -> Bool
     var hasAccess: ((URL) -> Bool)? = nil
 
     @State private var editText: String = ""
     @State private var suggestions: [URL] = []
     @State private var highlightedIndex: Int? = nil
+    @State private var hoveredIndex: Int? = nil
     @State private var errorMessage: String? = nil
     @State private var selectAllNonce: Int = 0
     @State private var errorDismissTask: Task<Void, Never>? = nil
     @State private var isSelectingSuggestion: Bool = false
 
     private var segments: [BreadcrumbSegment] {
-        BreadcrumbBuilder.build(for: currentURL)
+        BreadcrumbBuilder.build(
+            for: currentURL,
+            homeURL: BuildFlavor.realUserHomeDirectoryURL
+        )
     }
 
     var body: some View {
@@ -162,8 +166,11 @@ struct AddressBarView: View {
                     moveHighlight(delta: 1)
                 },
                 onEndEditing: {
-                    if !isSelectingSuggestion && errorMessage == nil {
-                        isEditing = false
+                    DispatchQueue.main.async {
+                        if !isSelectingSuggestion {
+                            clearError()
+                            isEditing = false
+                        }
                     }
                 }
             )
@@ -171,6 +178,7 @@ struct AddressBarView: View {
                 if errorMessage != nil {
                     clearError()
                 }
+                highlightedIndex = nil
                 updateSuggestions(for: newValue)
             }
 
@@ -179,6 +187,7 @@ struct AddressBarView: View {
                     editText = ""
                     suggestions = []
                     highlightedIndex = nil
+                    hoveredIndex = nil
                     clearError()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -234,20 +243,37 @@ struct AddressBarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(Array(suggestions.enumerated()), id: \.element) { index, suggestionURL in
                         let isHighlighted = highlightedIndex == index
+                        let isHovered = hoveredIndex == index
                         AutocompleteRow(
                             url: suggestionURL,
-                            isHighlighted: isHighlighted
+                            isHighlighted: isHighlighted,
+                            isHovered: isHovered
                         )
-                        .onTapGesture {
-                            isSelectingSuggestion = true
-                            selectSuggestion(suggestionURL, submitImmediately: true)
-                            DispatchQueue.main.async {
-                                isSelectingSuggestion = false
-                            }
-                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    isSelectingSuggestion = true
+                                }
+                                .onEnded { value in
+                                    let withinRow = hoveredIndex == index
+                                        || (abs(value.translation.width) < 12 && abs(value.translation.height) < 12)
+                                    if withinRow {
+                                        selectSuggestion(suggestionURL, submitImmediately: true)
+                                    }
+                                    DispatchQueue.main.async {
+                                        isSelectingSuggestion = false
+                                        if !withinRow {
+                                            clearError()
+                                            isEditing = false
+                                        }
+                                    }
+                                }
+                        )
                         .onHover { hovering in
                             if hovering {
-                                highlightedIndex = index
+                                hoveredIndex = index
+                            } else if hoveredIndex == index {
+                                hoveredIndex = nil
                             }
                         }
                     }
@@ -280,12 +306,15 @@ struct AddressBarView: View {
         selectAllNonce &+= 1
         suggestions = []
         highlightedIndex = nil
+        hoveredIndex = nil
     }
 
     private func cleanupEditMode() {
         clearError()
         suggestions = []
         highlightedIndex = nil
+        hoveredIndex = nil
+        isSelectingSuggestion = false
     }
 
     private func updateSuggestions(for input: String) {
@@ -293,18 +322,17 @@ struct AddressBarView: View {
         guard !trimmed.isEmpty, trimmed != currentURL.path(percentEncoded: false) else {
             suggestions = []
             highlightedIndex = nil
+            hoveredIndex = nil
             return
         }
 
-        let results = PathAutocomplete.suggestions(
-            for: input,
-            relativeTo: currentURL,
-            includeHidden: showHiddenFiles,
-            limit: 10
-        )
+        let results = autocompletePaths(input)
         suggestions = results
         if let current = highlightedIndex, current >= results.count {
             highlightedIndex = results.isEmpty ? nil : 0
+        }
+        if let hovered = hoveredIndex, hovered >= results.count {
+            hoveredIndex = nil
         }
     }
 
@@ -326,16 +354,17 @@ struct AddressBarView: View {
     }
 
     private func selectSuggestion(_ url: URL, submitImmediately: Bool) {
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-        let isNavigableDir = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
+        let isNavigableDir = isNavigableDirectory(url)
         let path = url.path(percentEncoded: false)
 
         if submitImmediately {
             editText = path
+            highlightedIndex = nil
             submitCurrentPath(revealInParent: false)
         } else {
             editText = isNavigableDir && !path.hasSuffix("/") ? path + "/" : path
             highlightedIndex = nil
+            hoveredIndex = nil
             updateSuggestions(for: editText)
         }
     }
@@ -348,24 +377,12 @@ struct AddressBarView: View {
             candidateText = editText
         }
 
-        let resolution = PathResolver.resolve(candidateText, relativeTo: currentURL)
-        switch resolution {
-        case let .directory(dirURL):
+        switch submitPath(candidateText, revealInParent) {
+        case .handled:
             clearError()
             isEditing = false
-            navigateOrRequestAccess(dirURL)
 
-        case let .launchableFile(fileURL):
-            clearError()
-            isEditing = false
-            if revealInParent {
-                onRevealFile(fileURL)
-            } else {
-                onLaunchFile(fileURL)
-            }
-
-        case let .notFound(normalizedPath):
-            let displayPath = normalizedPath.isEmpty ? candidateText : normalizedPath
+        case let .notFound(displayPath):
             showError("Path not found: \(displayPath)")
             selectAllNonce &+= 1
         }
@@ -510,6 +527,7 @@ private struct BreadcrumbChevronMenuButton: NSViewRepresentable {
 private struct AutocompleteRow: View {
     let url: URL
     let isHighlighted: Bool
+    let isHovered: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -534,7 +552,11 @@ private struct AutocompleteRow: View {
         .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(isHighlighted ? Color.accentColor : Color.clear)
+                .fill(
+                    isHighlighted
+                        ? Color.accentColor
+                        : (isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
         )
         .contentShape(Rectangle())
     }
