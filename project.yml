@@ -1,0 +1,95 @@
+name: MacExplorer
+options:
+  bundleIdPrefix: com.personal
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  MacExplorerCore:
+    path: Packages/MacExplorerCore
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    COMBINE_HIDPI_IMAGES: YES
+
+targets:
+  MacExplorer-Direct:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources
+        excludes:
+          - "Resources/**"
+    settings:
+      base:
+        PRODUCT_NAME: MacExplorer
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.MacExplorer
+        INFOPLIST_FILE: Sources/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/Resources/MacExplorer-Direct.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DIRECT_BUILD"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+        ENABLE_APP_SANDBOX: NO
+    dependencies:
+      - package: MacExplorerCore
+      - target: MacExplorerFinderExtension
+        embed: true
+    scheme:
+      testTargets: []
+      gatherCoverageData: false
+
+  MacExplorer-AppStore:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources
+        excludes:
+          - "Resources/**"
+    settings:
+      base:
+        PRODUCT_NAME: MacExplorer
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.MacExplorer
+        INFOPLIST_FILE: Sources/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/Resources/MacExplorer-AppStore.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APPSTORE_BUILD"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+        ENABLE_APP_SANDBOX: YES
+    dependencies:
+      - package: MacExplorerCore
+    scheme:
+      testTargets: []
+      gatherCoverageData: false
+
+  MacExplorerFinderExtension:
+    type: app-extension
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Extensions/FinderExtension
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+    settings:
+      base:
+        PRODUCT_NAME: MacExplorerFinderExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.MacExplorer.FinderExtension
+        INFOPLIST_FILE: Extensions/FinderExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extensions/FinderExtension/FinderExtension.entitlements
+        SKIP_INSTALL: YES
+        ENABLE_APP_SANDBOX: YES
+    dependencies:
+      - sdk: FinderSync.framework

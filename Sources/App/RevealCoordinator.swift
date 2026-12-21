@@ -1,0 +1,117 @@
+import AppKit
+import Foundation
+import MacExplorerCore
+import Observation
+
+@MainActor
+@Observable
+final class RevealCoordinator {
+    static let shared = RevealCoordinator()
+
+    private struct PendingRequest {
+        let urls: [URL]
+        let openIfSingleDirectory: Bool
+    }
+
+    private var handler: (([URL], Bool) -> Void)?
+    private var pendingRequest: PendingRequest?
+
+    private init() {}
+
+    func registerHandler(_ handler: @escaping ([URL], Bool) -> Void) {
+        self.handler = handler
+        if let pending = pendingRequest {
+            pendingRequest = nil
+            handler(pending.urls, pending.openIfSingleDirectory)
+        }
+    }
+
+    func reveal(urls: [URL], openIfSingleDirectory: Bool = false) {
+        let normalized = urls.map(\.standardizedFileURL)
+        guard !normalized.isEmpty else { return }
+
+        NSApp.activate(ignoringOtherApps: true)
+
+        if let handler {
+            handler(normalized, openIfSingleDirectory)
+        } else {
+            pendingRequest = PendingRequest(
+                urls: normalized,
+                openIfSingleDirectory: openIfSingleDirectory
+            )
+        }
+    }
+
+    @discardableResult
+    func handleRevealURLScheme(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "macexplorer" else {
+            return false
+        }
+
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return false
+        }
+
+        let host = components.host?.lowercased() ?? ""
+        let queryItems = components.queryItems ?? []
+
+        var paths: [String] = []
+        var openFlag = (host == "open")
+
+        for item in queryItems {
+            switch item.name.lowercased() {
+            case "path":
+                if let value = item.value, !value.isEmpty {
+                    paths.append(value)
+                }
+            case "open":
+                if let value = item.value?.lowercased(),
+                   value == "1" || value == "true" || value == "yes" {
+                    openFlag = true
+                }
+            default:
+                break
+            }
+        }
+
+        let resolvedURLs: [URL] = paths.compactMap { rawPath in
+            let normalized = PathNormalizer.normalize(rawPath, relativeTo: nil)
+            guard !normalized.isEmpty else { return nil }
+            return URL(fileURLWithPath: normalized).standardizedFileURL
+        }
+
+        guard !resolvedURLs.isEmpty else {
+            return false
+        }
+
+        reveal(urls: resolvedURLs, openIfSingleDirectory: openFlag)
+        return true
+    }
+
+    @discardableResult
+    func handleServiceText(_ text: String) -> Bool {
+        let lines = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        guard !lines.isEmpty else { return false }
+
+        var resolvedURLs: [URL] = []
+        for line in lines {
+            switch PathResolver.resolve(line, relativeTo: nil) {
+            case let .directory(url):
+                resolvedURLs.append(url)
+            case let .launchableFile(url):
+                resolvedURLs.append(url)
+            case .notFound:
+                continue
+            }
+        }
+
+        guard !resolvedURLs.isEmpty else { return false }
+
+        reveal(urls: resolvedURLs, openIfSingleDirectory: false)
+        return true
+    }
+}
