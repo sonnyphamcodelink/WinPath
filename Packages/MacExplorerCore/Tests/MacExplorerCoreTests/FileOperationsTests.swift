@@ -307,6 +307,38 @@ final class FileOperationsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: json), NewFileTemplate.json.defaultContent)
         XCTAssertEqual(try Data(contentsOf: blank), NewFileTemplate.blank.defaultContent)
     }
+
+    func testTrashUndoRedoUndoRoundTrip() throws {
+        let fm = FileManager.default
+        let file = tempRoot.appendingPathComponent("roundtrip.txt")
+        let payload = Data("important payload".utf8)
+        try payload.write(to: file)
+
+        // 1. Trash
+        let trashUndo = try service.moveToTrash(items: [file])
+        XCTAssertFalse(fm.fileExists(atPath: file.path))
+
+        // 2. Undo (restore from Trash)
+        let redoTrash = try service.undo(trashUndo)
+        XCTAssertTrue(fm.fileExists(atPath: file.path))
+        XCTAssertEqual(try Data(contentsOf: file), payload)
+        XCTAssertEqual(redoTrash, .copy(created: [file.standardizedFileURL]))
+
+        // 3. Redo (re-trash via FileManager.trashItem)
+        let undoAgain = try service.undo(redoTrash)
+        XCTAssertFalse(fm.fileExists(atPath: file.path))
+        if case let .trash(pairs) = undoAgain {
+            XCTAssertEqual(pairs.count, 1)
+            XCTAssertEqual(pairs[0].source, file.standardizedFileURL)
+        } else {
+            XCTFail("Expected .trash inverse after redoing trash, got \(undoAgain)")
+        }
+
+        // 4. Undo again (restore second time)
+        _ = try service.undo(undoAgain)
+        XCTAssertTrue(fm.fileExists(atPath: file.path))
+        XCTAssertEqual(try Data(contentsOf: file), payload)
+    }
 }
 
 private final class LockedFlag: @unchecked Sendable {

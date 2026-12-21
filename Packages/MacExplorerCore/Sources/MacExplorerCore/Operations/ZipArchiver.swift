@@ -30,6 +30,10 @@ public struct ZipArchiver: Sendable {
 
         for item in items {
             let standardized = item.standardizedFileURL
+            let resourceValues = try? standardized.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            if resourceValues?.isSymbolicLink == true {
+                continue
+            }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: standardized.path, isDirectory: &isDir) else {
                 throw FileOperationError.sourceMissing(item)
@@ -191,12 +195,17 @@ public struct ZipArchiver: Sendable {
         let fm = FileManager.default
         let children = try fm.contentsOfDirectory(
             at: currentURL,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: []
         ).sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
 
         let rootPath = rootURL.standardizedFileURL.path
         for child in children {
+            let values = try? child.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            if values?.isSymbolicLink == true {
+                continue
+            }
+
             let standardizedChild = child.standardizedFileURL
             let childPath = standardizedChild.path
             let relativePath: String
@@ -206,10 +215,7 @@ public struct ZipArchiver: Sendable {
                 relativePath = standardizedChild.lastPathComponent
             }
 
-            var isDir: ObjCBool = false
-            fm.fileExists(atPath: childPath, isDirectory: &isDir)
-
-            if isDir.boolValue {
+            if values?.isDirectory == true {
                 entries.append(EntrySource(
                     fileURL: standardizedChild,
                     archivePath: "\(rootArchivePrefix)/\(relativePath)/",

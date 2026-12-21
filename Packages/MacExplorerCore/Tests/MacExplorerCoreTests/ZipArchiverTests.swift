@@ -98,6 +98,42 @@ final class ZipArchiverTests: XCTestCase {
         XCTAssertTrue(isDir.boolValue)
     }
 
+    func testCompressSkipsSymlinkLoopAndBrokenSymlink() throws {
+        let fm = FileManager.default
+        let rootDir = tempRoot.appendingPathComponent("WithSymlinks", isDirectory: true)
+        let subDir = rootDir.appendingPathComponent("sub", isDirectory: true)
+        try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+
+        let regularFile = subDir.appendingPathComponent("valid.txt")
+        let expectedData = Data("safe content".utf8)
+        try expectedData.write(to: regularFile)
+
+        // Symlink pointing to ancestor directory (would cause infinite recursion if followed)
+        let loopLink = subDir.appendingPathComponent("loop-to-root")
+        try fm.createSymbolicLink(at: loopLink, withDestinationURL: rootDir)
+
+        // Broken symlink pointing to nonexistent target
+        let brokenLink = rootDir.appendingPathComponent("broken-link")
+        try fm.createSymbolicLink(atPath: brokenLink.path, withDestinationPath: "/nonexistent/macexplorer/missing-target")
+
+        let archiveURL = tempRoot.appendingPathComponent("WithSymlinks.zip")
+        _ = try ZipArchiver.compress(items: [rootDir], to: archiveURL)
+
+        // Verify archive integrity with /usr/bin/unzip -t
+        XCTAssertEqual(try runUnzip(["-t", archiveURL.path]), 0)
+
+        let extractDir = tempRoot.appendingPathComponent("extracted-symlinks", isDirectory: true)
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+        XCTAssertEqual(try runUnzip(["-q", archiveURL.path, "-d", extractDir.path]), 0)
+
+        XCTAssertEqual(
+            try Data(contentsOf: extractDir.appendingPathComponent("WithSymlinks/sub/valid.txt")),
+            expectedData
+        )
+        XCTAssertFalse(fm.fileExists(atPath: extractDir.appendingPathComponent("WithSymlinks/sub/loop-to-root").path))
+        XCTAssertFalse(fm.fileExists(atPath: extractDir.appendingPathComponent("WithSymlinks/broken-link").path))
+    }
+
     private func runUnzip(_ arguments: [String]) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")

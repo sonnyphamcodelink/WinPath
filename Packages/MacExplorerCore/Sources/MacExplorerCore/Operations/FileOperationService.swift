@@ -66,6 +66,7 @@ public struct FileOperationService: Sendable {
 
             let desiredDest = destDir.appendingPathComponent(source.lastPathComponent, isDirectory: isDir.boolValue)
             let targetURL: URL
+            var shouldReplace = false
 
             if source.path == desiredDest.path {
                 // Copying an item into its own parent folder always auto-renames via Keep Both
@@ -86,8 +87,8 @@ public struct FileOperationService: Sendable {
                 case .keepBoth:
                     targetURL = UniqueNameGenerator.nextAvailableURL(for: desiredDest)
                 case .replace:
-                    try fm.removeItem(at: desiredDest)
                     targetURL = desiredDest
+                    shouldReplace = true
                 case .skip:
                     continue
                 }
@@ -95,7 +96,11 @@ public struct FileOperationService: Sendable {
                 targetURL = desiredDest
             }
 
-            try fm.copyItem(at: source, to: targetURL)
+            if shouldReplace {
+                try performAtomicReplaceCopy(from: source, to: targetURL, isDirectory: isDir.boolValue)
+            } else {
+                try fm.copyItem(at: source, to: targetURL)
+            }
             createdURLs.append(targetURL)
         }
 
@@ -151,6 +156,7 @@ public struct FileOperationService: Sendable {
             }
 
             let targetURL: URL
+            var shouldReplace = false
             if fm.fileExists(atPath: desiredDest.path) {
                 let action: ConflictAction
                 if let remembered = rememberedAction {
@@ -167,8 +173,8 @@ public struct FileOperationService: Sendable {
                 case .keepBoth:
                     targetURL = UniqueNameGenerator.nextAvailableURL(for: desiredDest)
                 case .replace:
-                    try fm.removeItem(at: desiredDest)
                     targetURL = desiredDest
+                    shouldReplace = true
                 case .skip:
                     continue
                 }
@@ -176,7 +182,11 @@ public struct FileOperationService: Sendable {
                 targetURL = desiredDest
             }
 
-            try performMove(from: source, to: targetURL)
+            if shouldReplace {
+                try performAtomicReplaceMove(from: source, to: targetURL, isDirectory: isDir.boolValue)
+            } else {
+                try performMove(from: source, to: targetURL)
+            }
             movedPairs.append(URLPair(source: source, destination: targetURL))
         }
 
@@ -388,15 +398,15 @@ public struct FileOperationService: Sendable {
             return .trash(pairs: [URLPair(source: createdURL, destination: trashedURL)])
 
         case let .trash(pairs: pairs):
-            var inversePairs: [URLPair] = []
+            var restoredURLs: [URL] = []
             for pair in pairs.reversed() {
                 guard fm.fileExists(atPath: pair.destination.path) else {
                     throw FileOperationError.sourceMissing(pair.destination)
                 }
                 try performMove(from: pair.destination, to: pair.source)
-                inversePairs.append(URLPair(source: pair.destination, destination: pair.source))
+                restoredURLs.append(pair.source)
             }
-            return .move(pairs: inversePairs)
+            return .copy(created: restoredURLs)
 
         case let .tags(url: url, previous: previous, updated: updated):
             guard fm.fileExists(atPath: url.path) else {
@@ -432,6 +442,29 @@ public struct FileOperationService: Sendable {
             try fm.moveItem(at: source, to: destination)
         } else {
             try fm.copyItem(at: source, to: destination)
+            try fm.removeItem(at: source)
+        }
+    }
+
+    private func performAtomicReplaceCopy(from source: URL, to destination: URL, isDirectory: Bool) throws {
+        let fm = FileManager.default
+        let stagingURL = destination.deletingLastPathComponent()
+            .appendingPathComponent(".macexplorer-staging-\(UUID().uuidString)-\(destination.lastPathComponent)", isDirectory: isDirectory)
+        try fm.copyItem(at: source, to: stagingURL)
+        do {
+            _ = try fm.replaceItemAt(destination, withItemAt: stagingURL, backupItemName: nil, options: [])
+        } catch {
+            try? fm.removeItem(at: stagingURL)
+            throw error
+        }
+    }
+
+    private func performAtomicReplaceMove(from source: URL, to destination: URL, isDirectory: Bool) throws {
+        let fm = FileManager.default
+        if isSameVolume(source, destination.deletingLastPathComponent()) {
+            _ = try fm.replaceItemAt(destination, withItemAt: source, backupItemName: nil, options: [])
+        } else {
+            try performAtomicReplaceCopy(from: source, to: destination, isDirectory: isDirectory)
             try fm.removeItem(at: source)
         }
     }
