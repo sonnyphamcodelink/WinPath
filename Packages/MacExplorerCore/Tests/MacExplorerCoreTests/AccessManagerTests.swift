@@ -1,0 +1,171 @@
+import Foundation
+import XCTest
+@testable import MacExplorerCore
+
+final class AccessManagerTests: XCTestCase {
+    private var suiteName: String!
+    private var userDefaults: UserDefaults!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        suiteName = "MacExplorerAccessManagerTests.\(UUID().uuidString)"
+        userDefaults = UserDefaults(suiteName: suiteName)
+        userDefaults.removePersistentDomain(forName: suiteName)
+    }
+
+    override func tearDownWithError() throws {
+        if let suiteName {
+            userDefaults?.removePersistentDomain(forName: suiteName)
+        }
+        try super.tearDownWithError()
+    }
+
+    func testNearestCoveringRootStrictPathBoundary() {
+        let rootSlash = URL(fileURLWithPath: "/", isDirectory: true)
+        let alice = URL(fileURLWithPath: "/Users/alice", isDirectory: true)
+        let aliceDocs = URL(fileURLWithPath: "/Users/alice/Docs", isDirectory: true)
+
+        // /Users/alice/Docs/a.txt matches /Users/alice
+        let fileInAlice = URL(fileURLWithPath: "/Users/alice/Docs/a.txt")
+        XCTAssertEqual(
+            SandboxedAccessManager.nearestCoveringRoot(for: fileInAlice, in: [alice]),
+            alice
+        )
+
+        // Strict path boundary: /Users/alice2/Docs does NOT match /Users/alice
+        let alice2Docs = URL(fileURLWithPath: "/Users/alice2/Docs", isDirectory: true)
+        XCTAssertNil(
+            SandboxedAccessManager.nearestCoveringRoot(for: alice2Docs, in: [alice])
+        )
+
+        // Deeper root /Users/alice/Docs wins over /Users/alice
+        XCTAssertEqual(
+            SandboxedAccessManager.nearestCoveringRoot(for: fileInAlice, in: [alice, aliceDocs]),
+            aliceDocs
+        )
+        XCTAssertEqual(
+            SandboxedAccessManager.nearestCoveringRoot(for: fileInAlice, in: [aliceDocs, alice]),
+            aliceDocs
+        )
+
+        // Exact match returns itself
+        XCTAssertEqual(
+            SandboxedAccessManager.nearestCoveringRoot(for: alice, in: [alice]),
+            alice
+        )
+
+        // "/" covers everything
+        XCTAssertEqual(
+            SandboxedAccessManager.nearestCoveringRoot(for: alice2Docs, in: [rootSlash]),
+            rootSlash
+        )
+        XCTAssertEqual(
+            SandboxedAccessManager.nearestCoveringRoot(for: fileInAlice, in: [rootSlash, alice]),
+            alice
+        )
+    }
+
+    func testSandboxedAccessManagerBookmarkStoreAndRemove() throws {
+        let encoder: SandboxedAccessManager.BookmarkEncoder = { url in
+            Data(url.standardizedFileURL.path(percentEncoded: false).utf8)
+        }
+        let resolver: SandboxedAccessManager.BookmarkResolver = { data in
+            guard let path = String(data: data, encoding: .utf8) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return (URL(fileURLWithPath: path, isDirectory: true), false)
+        }
+
+        let startedCounter = LockedCounter()
+        let stoppedCounter = LockedCounter()
+
+        let manager = SandboxedAccessManager(
+            userDefaults: userDefaults,
+            bookmarkEncoder: encoder,
+            bookmarkResolver: resolver,
+            startAccessing: { _ in
+                startedCounter.increment()
+                return true
+            },
+            stopAccessing: { _ in
+                stoppedCounter.increment()
+            }
+        )
+
+        XCTAssertTrue(manager.isSandboxed)
+        XCTAssertFalse(manager.supportsAutoFileViewerToggle)
+
+        let projects = URL(fileURLWithPath: "/Users/alice/Projects", isDirectory: true)
+        let nestedFile = URL(fileURLWithPath: "/Users/alice/Projects/app/README.md")
+        let sibling = URL(fileURLWithPath: "/Users/alice/Projects2/file.txt")
+
+        XCTAssertFalse(manager.hasAccess(to: projects))
+        XCTAssertNil(manager.beginAccess(to: nestedFile))
+
+        try manager.storeBookmark(for: projects)
+
+        XCTAssertTrue(manager.hasAccess(to: projects))
+        XCTAssertTrue(manager.hasAccess(to: nestedFile))
+        XCTAssertFalse(manager.hasAccess(to: sibling))
+        XCTAssertEqual(manager.authorizedRoots(), [projects])
+
+        do {
+            let scope = manager.beginAccess(to: nestedFile)
+            XCTAssertNotNil(scope)
+            XCTAssertEqual(startedCounter.value, 1)
+            XCTAssertEqual(stoppedCounter.value, 0)
+        }
+        XCTAssertEqual(stoppedCounter.value, 1)
+
+        // Verify persistence across a new instance with the same UserDefaults suite
+        let reloaded = SandboxedAccessManager(
+            userDefaults: userDefaults,
+            bookmarkEncoder: encoder,
+            bookmarkResolver: resolver
+        )
+        XCTAssertTrue(reloaded.hasAccess(to: nestedFile))
+        XCTAssertEqual(reloaded.authorizedRoots(), [projects])
+
+        reloaded.removeBookmark(for: projects)
+        XCTAssertFalse(reloaded.hasAccess(to: nestedFile))
+        XCTAssertTrue(reloaded.authorizedRoots().isEmpty)
+
+        // Confirm removal persisted
+        let reloadedAfterRemove = SandboxedAccessManager(
+            userDefaults: userDefaults,
+            bookmarkEncoder: encoder,
+            bookmarkResolver: resolver
+        )
+        XCTAssertFalse(reloadedAfterRemove.hasAccess(to: projects))
+    }
+
+    func testDirectAccessManagerAllowsEverything() throws {
+        let direct = DirectAccessManager()
+        XCTAssertFalse(direct.isSandboxed)
+        XCTAssertTrue(direct.supportsAutoFileViewerToggle)
+
+        let url = URL(fileURLWithPath: "/tmp/anything")
+        XCTAssertTrue(direct.hasAccess(to: url))
+        XCTAssertNotNil(direct.beginAccess(to: url))
+        XCTAssertEqual(direct.authorizedRoots(), [URL(fileURLWithPath: "/", isDirectory: true)])
+        try direct.storeBookmark(for: url)
+        direct.removeBookmark(for: url)
+    }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value = 0
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _value
+    }
+
+    func increment() {
+        lock.lock()
+        _value += 1
+        lock.unlock()
+    }
+}
