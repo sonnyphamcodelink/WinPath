@@ -284,8 +284,8 @@ final class FileOperationsTests: XCTestCase {
 
         // Undo red -> no tags remain
         _ = try service.undo(undoRed)
-        file.removeCachedResourceValue(forKey: .tagNamesKey)
-        values = try file.resourceValues(forKeys: [.tagNamesKey])
+        let freshFile = URL(fileURLWithPath: file.path)
+        values = try freshFile.resourceValues(forKeys: [.tagNamesKey])
         XCTAssertEqual(FinderTag.from(finderTagNames: values.tagNames ?? []), [])
     }
 

@@ -9,6 +9,7 @@ struct FolderTreeView: View {
     let onRequestSandboxAccess: (URL) -> Void
     var hasAccess: ((URL) -> Bool)? = nil
     var accessRevision: Int = 0
+    var iconSize: CGFloat = CGFloat(AppPreferences.defaultSidebarIconSize)
 
     private var roots: [FolderTreeNode] {
         var combined = sidebarStore.treeRoots
@@ -42,7 +43,8 @@ struct FolderTreeView: View {
                     onNavigate: onNavigate,
                     onRequestSandboxAccess: onRequestSandboxAccess,
                     hasAccess: hasAccess,
-                    accessRevision: accessRevision
+                    accessRevision: accessRevision,
+                    iconSize: iconSize
                 )
             }
         }
@@ -58,7 +60,9 @@ private struct FolderTreeRow: View {
     let onRequestSandboxAccess: (URL) -> Void
     let hasAccess: ((URL) -> Bool)?
     let accessRevision: Int
+    let iconSize: CGFloat
 
+    @Environment(\.appTheme) private var appTheme
     @State private var isExpanded: Bool = false
     @State private var loadedChildren: [FolderTreeNode]? = nil
     @State private var permissionDeniedAtRevision: Int? = nil
@@ -104,10 +108,10 @@ private struct FolderTreeRow: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: iconName)
-                            .font(.system(size: 12))
-                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                            .frame(width: 15)
+                        Image(systemName: appTheme.sidebarSymbol(for: iconName))
+                            .font(.system(size: max(11, iconSize - 1)))
+                            .foregroundStyle(appTheme.sidebarIconColor(for: iconName, isSelected: isSelected))
+                            .frame(width: max(15, iconSize + 4), height: max(15, iconSize + 1))
 
                         Text(node.name)
                             .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
@@ -132,11 +136,11 @@ private struct FolderTreeRow: View {
             .padding(.trailing, 6)
             .padding(.vertical, 3)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: appTheme.controlCornerRadius, style: .continuous)
                     .fill(
                         isSelected
-                            ? Color.accentColor.opacity(0.16)
-                            : (isHovering ? Color.primary.opacity(0.06) : Color.clear)
+                            ? appTheme.selectionFill
+                            : (isHovering ? appTheme.hoverFill : Color.clear)
                     )
             )
             .onHover { hovering in
@@ -153,7 +157,8 @@ private struct FolderTreeRow: View {
                         onNavigate: onNavigate,
                         onRequestSandboxAccess: onRequestSandboxAccess,
                         hasAccess: hasAccess,
-                        accessRevision: accessRevision
+                        accessRevision: accessRevision,
+                        iconSize: iconSize
                     )
                 }
             }

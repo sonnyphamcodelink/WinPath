@@ -5,6 +5,8 @@ import Observation
 @Observable
 public final class PaneState {
     public private(set) var currentURL: URL
+    public private(set) var isShowingRecents: Bool = false
+    public private(set) var isLoadingRecents: Bool = false
     public private(set) var backStack: [URL] = []
     public private(set) var forwardStack: [URL] = []
     public private(set) var allItems: [FileItem] = []
@@ -21,6 +23,7 @@ public final class PaneState {
     private let accessManager: AccessManager
     private var activeScope: AccessScope?
     private var watcher: DirectoryWatcher?
+    private var savedFolderSortSpec: SortSpec?
 
     public init(
         initialURL: URL,
@@ -61,14 +64,49 @@ public final class PaneState {
     }
 
     public var canGoUp: Bool {
-        currentURL.canonicalFilePath != "/"
+        !isShowingRecents && currentURL.canonicalFilePath != "/"
+    }
+
+    public func enterRecents(recordHistory: Bool = true) {
+        if !isShowingRecents {
+            if recordHistory {
+                backStack.append(currentURL)
+                forwardStack.removeAll()
+            }
+            savedFolderSortSpec = sortSpec
+            sortSpec = SortSpec(field: .dateModified, ascending: false, foldersOnTop: sortSpec.foldersOnTop)
+            isShowingRecents = true
+            quickFilter = ""
+            activeTagFilter = nil
+            selection = []
+            watcher?.stop()
+            watcher = nil
+        }
+        lastError = nil
+        isLoadingRecents = true
+    }
+
+    public func applyRecentsItems(_ items: [FileItem]) {
+        guard isShowingRecents else { return }
+        allItems = items
+        isLoadingRecents = false
+        lastError = nil
+        selection = Self.reconcileSelection(selection, against: allItems)
     }
 
     public func navigate(to url: URL, recordHistory: Bool = true, selecting: Set<URL> = []) {
         let target = Self.normalizedDirectoryURL(url)
-        let changedDirectory = target.canonicalFilePath != currentURL.canonicalFilePath
+        let wasShowingRecents = isShowingRecents
+        let changedDirectory = wasShowingRecents || target.canonicalFilePath != currentURL.canonicalFilePath
 
-        if recordHistory && changedDirectory {
+        if wasShowingRecents {
+            isShowingRecents = false
+            isLoadingRecents = false
+            if let restored = savedFolderSortSpec {
+                sortSpec = restored
+                savedFolderSortSpec = nil
+            }
+        } else if recordHistory && changedDirectory {
             backStack.append(currentURL)
             forwardStack.removeAll()
         }
@@ -89,7 +127,9 @@ public final class PaneState {
 
     public func goBack() {
         guard let previous = backStack.popLast() else { return }
-        forwardStack.append(currentURL)
+        if !isShowingRecents {
+            forwardStack.append(currentURL)
+        }
         navigate(to: previous, recordHistory: false)
     }
 
@@ -108,8 +148,9 @@ public final class PaneState {
     }
 
     public func refresh() {
+        guard !isShowingRecents else { return }
         let scope = accessManager.beginAccess(to: currentURL)
-        if accessManager.isSandboxed && scope == nil {
+        if scope == nil {
             activeScope = nil
             watcher?.stop()
             allItems = []

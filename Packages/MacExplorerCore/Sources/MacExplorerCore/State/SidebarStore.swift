@@ -69,6 +69,25 @@ public final class SidebarStore {
         persistFavorites()
     }
 
+    public func pin(_ url: URL, at destination: Int) {
+        let standardized = url.standardizedFileURL
+        let targetPath = standardized.canonicalFilePath
+        if let existingIndex = favorites.firstIndex(where: { $0.url.canonicalFilePath == targetPath }) {
+            moveFavorite(fromOffsets: IndexSet(integer: existingIndex), toOffset: destination)
+            return
+        }
+
+        let name = standardized.lastPathComponent.isEmpty ? "/" : standardized.lastPathComponent
+        let item = FavoriteItem(
+            name: name,
+            url: standardized,
+            systemImage: Self.systemImage(for: standardized)
+        )
+        let clampedIndex = max(0, min(destination, favorites.count))
+        favorites.insert(item, at: clampedIndex)
+        persistFavorites()
+    }
+
     public func unpin(_ url: URL) {
         let targetPath = url.canonicalFilePath
         favorites.removeAll { $0.url.canonicalFilePath == targetPath }
@@ -78,6 +97,11 @@ public final class SidebarStore {
     public func isPinned(_ url: URL) -> Bool {
         let targetPath = url.canonicalFilePath
         return favorites.contains { $0.url.canonicalFilePath == targetPath }
+    }
+
+    public func moveFavorite(id: UUID, toOffset destination: Int) {
+        guard let currentIndex = favorites.firstIndex(where: { $0.id == id }) else { return }
+        moveFavorite(fromOffsets: IndexSet(integer: currentIndex), toOffset: destination)
     }
 
     public func moveFavorite(fromOffsets source: IndexSet, toOffset destination: Int) {
@@ -152,7 +176,7 @@ public final class SidebarStore {
 
         return candidates.compactMap { name, url, icon, isStandardHomeCandidate in
             let standardized = url.standardizedFileURL
-            if accessManager.isSandboxed && !accessManager.hasAccess(to: standardized) {
+            if !accessManager.hasAccess(to: standardized) {
                 guard isStandardHomeCandidate else { return nil }
                 return FavoriteItem(name: name, url: standardized, systemImage: icon)
             }

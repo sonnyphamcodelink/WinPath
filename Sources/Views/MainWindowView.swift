@@ -6,13 +6,24 @@ import SwiftUI
 struct MainWindowView: View {
     let sharedState: SharedAppState
 
+    @Environment(\.colorScheme) private var systemColorScheme
     @State private var viewModel: ExplorerViewModel
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var terminalPanelHeight: CGFloat = 240
+    @State private var previewPaneWidth: CGFloat = 300
     @FocusState private var isQuickFilterFocused: Bool
 
-    init(sharedState: SharedAppState) {
+    private var effectiveColorScheme: ColorScheme {
+        sharedState.preferences.appearanceMode.preferredColorScheme ?? systemColorScheme
+    }
+
+    private var appTheme: AppTheme {
+        AppTheme(style: sharedState.preferences.appThemeStyle, colorScheme: effectiveColorScheme)
+    }
+
+    init(sharedState: SharedAppState, viewModel: ExplorerViewModel? = nil) {
         self.sharedState = sharedState
-        _viewModel = State(initialValue: ExplorerViewModel(sharedState: sharedState))
+        _viewModel = State(initialValue: viewModel ?? ExplorerViewModel(sharedState: sharedState))
     }
 
     var body: some View {
@@ -23,7 +34,11 @@ struct MainWindowView: View {
             SidebarView(
                 sidebarStore: viewModel.sidebarStore,
                 currentURL: paneState.currentURL,
+                isShowingRecents: paneState.isShowingRecents,
                 activeTagFilter: paneState.activeTagFilter,
+                onSelectRecents: {
+                    viewModel.showRecents()
+                },
                 onNavigate: { url in
                     viewModel.navigate(to: url)
                 },
@@ -33,17 +48,27 @@ struct MainWindowView: View {
                 onRequestSandboxAccess: { url in
                     viewModel.requestSandboxAccess(for: url)
                 },
+                onDropURLsOntoFolder: { urls, destination, isCopy in
+                    viewModel.dropURLs(urls, onto: destination, isCopy: isCopy)
+                },
+                isNavigableDirectory: { url in
+                    viewModel.isNavigableDirectory(url)
+                },
                 hasAccess: { url in
                     viewModel.accessManager.hasAccess(to: url)
                 },
                 accessManager: viewModel.accessManager,
-                accessRevision: viewModel.accessRevision
+                accessRevision: viewModel.accessRevision,
+                iconSize: sharedState.preferences.sidebarIconSize
             )
             .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 320)
         } detail: {
             detailContent(vm: vm, paneState: paneState)
         }
         .frame(minWidth: 820, minHeight: 500)
+        .environment(\.appTheme, appTheme)
+        .tint(appTheme.accentColor)
+        .preferredColorScheme(sharedState.preferences.appearanceMode.preferredColorScheme)
         .focusedSceneValue(\.explorerViewModel, viewModel)
         .onAppear {
             viewModel.handleWindowAppear()
@@ -185,12 +210,15 @@ struct MainWindowView: View {
             // Row 1: Navigation + Wide Windows-style Address Bar + Quick Launch + Quick Filter toggle
             TopNavigationBar(
                 currentURL: paneState.currentURL,
+                isShowingRecents: paneState.isShowingRecents,
                 canGoBack: paneState.canGoBack,
                 canGoForward: paneState.canGoForward,
                 canGoUp: paneState.canGoUp,
                 isEditingAddressBar: $bindableVM.isEditingAddressBar,
                 isQuickFilterVisible: $bindableVM.isQuickFilterVisible,
                 hasActiveQuickFilter: !paneState.quickFilter.isEmpty,
+                isTerminalVisible: viewModel.isTerminalVisible,
+                shortcutStyle: sharedState.preferences.shortcutStyle,
                 onGoBack: { viewModel.goBack() },
                 onGoForward: { viewModel.goForward() },
                 onGoUp: { viewModel.goUp() },
@@ -216,10 +244,7 @@ struct MainWindowView: View {
                     viewModel.accessManager.hasAccess(to: url)
                 },
                 onOpenInTerminal: {
-                    viewModel.openInTerminal(paneState.currentURL)
-                },
-                onOpenInEditor: {
-                    viewModel.openInEditor(paneState.currentURL)
+                    viewModel.toggleTerminal()
                 }
             )
             .zIndex(20)
@@ -233,6 +258,9 @@ struct MainWindowView: View {
                 sortSpec: $bindablePane.sortSpec,
                 viewMode: $bindablePane.viewMode,
                 showHiddenFiles: paneState.showHiddenFiles,
+                isVirtualFolder: paneState.isShowingRecents,
+                isPreviewPaneVisible: viewModel.isPreviewPaneVisible,
+                shortcutStyle: sharedState.preferences.shortcutStyle,
                 operationProgress: viewModel.operationProgress,
                 onCreateNewFolder: {
                     viewModel.createNewFolder(in: paneState.currentURL)
@@ -261,6 +289,9 @@ struct MainWindowView: View {
                 onToggleHiddenFiles: {
                     viewModel.toggleHiddenFiles()
                 },
+                onTogglePreviewPane: {
+                    viewModel.togglePreviewPane()
+                },
                 onCancelOperation: {
                     viewModel.cancelCurrentOperation()
                 }
@@ -281,29 +312,104 @@ struct MainWindowView: View {
                 Divider()
             }
 
-            // Main File Browser Area
-            Group {
-                if let error = paneState.lastError {
-                    ContentUnavailableView {
-                        Label("Unable to Open Folder", systemImage: "folder.badge.questionmark")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        if viewModel.accessManager.isSandboxed && !viewModel.accessManager.hasAccess(to: paneState.currentURL) {
-                            Button("Grant Folder Access…") {
-                                viewModel.requestSandboxAccess(for: paneState.currentURL)
+            // Main File Browser Area + Optional Right Preview Pane + Optional Bottom Terminal Drawer
+            GeometryReader { geo in
+                let maxTerminalHeight = max(140, geo.size.height - 120)
+                let clampedTerminalHeight = Binding<CGFloat>(
+                    get: { min(max(terminalPanelHeight, 120), maxTerminalHeight) },
+                    set: { terminalPanelHeight = min(max($0, 120), maxTerminalHeight) }
+                )
+                let maxPreviewWidth = max(220, min(520, geo.size.width - 280))
+                let clampedPreviewWidth = Binding<CGFloat>(
+                    get: { min(max(previewPaneWidth, 220), maxPreviewWidth) },
+                    set: { previewPaneWidth = min(max($0, 220), maxPreviewWidth) }
+                )
+
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        Group {
+                            if paneState.isShowingRecents && paneState.isLoadingRecents && paneState.allItems.isEmpty {
+                                VStack(spacing: 10) {
+                                    ProgressView()
+                                        .controlSize(.regular)
+                                    Text("Loading Recents…")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else if paneState.isShowingRecents && !paneState.isLoadingRecents && paneState.allItems.isEmpty {
+                                ContentUnavailableView {
+                                    Label("No Recent Files", systemImage: "clock")
+                                } description: {
+                                    Text("Recently opened or modified files from the last 30 days will appear here.")
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else if let error = paneState.lastError {
+                                ContentUnavailableView {
+                                    Label("Unable to Open Folder", systemImage: "folder.badge.questionmark")
+                                } description: {
+                                    Text(error)
+                                } actions: {
+                                    if !viewModel.accessManager.hasAccess(to: paneState.currentURL) {
+                                        Button("Allow Access…") {
+                                            viewModel.requestSandboxAccess(for: paneState.currentURL)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                fileBrowserContent(
+                                    vm: vm,
+                                    paneState: paneState,
+                                    actions: actions,
+                                    hasPasteableFiles: hasPasteableFiles
+                                )
                             }
-                            .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if viewModel.isPreviewPaneVisible {
+                            PreviewPaneView(
+                                selectedItems: selectedItems,
+                                themeStyle: sharedState.preferences.appThemeStyle,
+                                accessManager: viewModel.accessManager,
+                                panelWidth: clampedPreviewWidth,
+                                minWidth: 220,
+                                maxWidth: maxPreviewWidth,
+                                onOpen: { items in
+                                    viewModel.openItems(items)
+                                },
+                                onQuickLook: { urls in
+                                    QuickLookCoordinator.shared.toggle(urls: urls)
+                                },
+                                onClose: {
+                                    viewModel.isPreviewPaneVisible = false
+                                }
+                            )
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    fileBrowserContent(
-                        vm: vm,
-                        paneState: paneState,
-                        actions: actions,
-                        hasPasteableFiles: hasPasteableFiles
-                    )
+
+                    #if DIRECT_BUILD
+                    if viewModel.isTerminalVisible {
+                        EmbeddedTerminalPanelView(
+                            controller: viewModel.terminalController,
+                            currentDirectory: paneState.currentURL,
+                            styling: TerminalStylingConfig(preferences: sharedState.preferences),
+                            focusNonce: viewModel.terminalFocusNonce,
+                            panelHeight: clampedTerminalHeight,
+                            minHeight: 120,
+                            maxHeight: maxTerminalHeight,
+                            onOpenExternalTerminal: {
+                                viewModel.openInExternalTerminal(paneState.currentURL)
+                            },
+                            onClose: {
+                                viewModel.closeTerminal()
+                            }
+                        )
+                    }
+                    #endif
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -508,7 +614,7 @@ struct MainWindowView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 24)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(appTheme.statusBarBackground)
     }
 
     // MARK: - File Browser Content
@@ -533,6 +639,8 @@ struct MainWindowView: View {
                 cutURLs: viewModel.cutURLs,
                 hasPasteableFiles: hasPasteableFiles,
                 renameRequestURL: $bindableVM.renameRequestURL,
+                themeStyle: sharedState.preferences.appThemeStyle,
+                iconSize: sharedState.preferences.listIconSize,
                 isPinned: { viewModel.sidebarStore.isPinned($0) },
                 actions: actions
             )
@@ -545,6 +653,7 @@ struct MainWindowView: View {
                 iconSize: paneState.iconSize,
                 hasPasteableFiles: hasPasteableFiles,
                 renameRequestURL: $bindableVM.renameRequestURL,
+                themeStyle: sharedState.preferences.appThemeStyle,
                 isPinned: { viewModel.sidebarStore.isPinned($0) },
                 actions: actions
             )

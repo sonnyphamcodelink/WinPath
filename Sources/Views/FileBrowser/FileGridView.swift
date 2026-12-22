@@ -13,6 +13,7 @@ struct FileGridView: NSViewRepresentable {
     let iconSize: Double
     let hasPasteableFiles: Bool
     @Binding var renameRequestURL: URL?
+    let themeStyle: AppThemeStyle
     let isPinned: (URL) -> Bool
     let actions: FileBrowserActions
 
@@ -79,6 +80,7 @@ struct FileGridView: NSViewRepresentable {
         private var urlToIndex: [String: Int] = [:]
         private var cutPaths: Set<String> = []
         private var lastIconSize: Double = 0
+        private var lastThemeStyle: AppThemeStyle?
 
         private var isUpdatingSelection = false
 
@@ -110,8 +112,12 @@ struct FileGridView: NSViewRepresentable {
             let canonicalCut = Set(newParent.cutURLs.map(\.canonicalFilePath))
             let itemsChanged = oldItems != newParent.items
             let cutChanged = oldCutPaths != canonicalCut
+            let themeChanged = lastThemeStyle != newParent.themeStyle
+            if themeChanged {
+                lastThemeStyle = newParent.themeStyle
+            }
 
-            if itemsChanged {
+            if itemsChanged || themeChanged {
                 items = newParent.items
                 var map: [String: Int] = [:]
                 map.reserveCapacity(items.count)
@@ -193,6 +199,21 @@ struct FileGridView: NSViewRepresentable {
 
         private func configure(gridItem: FileGridItemView, with item: FileItem, iconSize: Double) {
             let isCut = cutPaths.contains(item.url.canonicalFilePath)
+            if item.isNavigableDirectory, parent.themeStyle != .macOS {
+                let themedIcon = ThemedIconProvider.shared.icon(
+                    for: item,
+                    theme: parent.themeStyle,
+                    size: CGFloat(iconSize)
+                )
+                gridItem.configure(
+                    item: item,
+                    icon: themedIcon,
+                    iconSize: CGFloat(iconSize),
+                    isCut: isCut
+                )
+                return
+            }
+
             let fallbackIcon = NSWorkspace.shared.icon(forFile: item.url.path(percentEncoded: false))
             gridItem.configure(
                 item: item,

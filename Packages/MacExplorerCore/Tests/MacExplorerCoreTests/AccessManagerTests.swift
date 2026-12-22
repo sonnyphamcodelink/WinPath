@@ -220,6 +220,40 @@ final class AccessManagerTests: XCTestCase {
         direct.removeBookmark(for: url)
     }
 
+    func testDirectAccessManagerProtectedFoldersStayLockedUntilApprovedAndPersist() throws {
+        let desktop = URL(fileURLWithPath: "/Users/alice/Desktop", isDirectory: true)
+        let desktopFile = URL(fileURLWithPath: "/Users/alice/Desktop/notes.txt")
+        let otherFolder = URL(fileURLWithPath: "/Users/alice/Projects", isDirectory: true)
+
+        let direct = DirectAccessManager(
+            userDefaults: userDefaults,
+            protectedRoots: [desktop]
+        )
+
+        // Unprotected folder is immediately accessible; protected folder is locked
+        XCTAssertTrue(direct.hasAccess(to: otherFolder))
+        XCTAssertFalse(direct.hasAccess(to: desktop))
+        XCTAssertFalse(direct.hasAccess(to: desktopFile))
+        XCTAssertNil(direct.beginAccess(to: desktop))
+
+        // Approving unlocks both the protected root and nested items, and persists
+        try direct.storeBookmark(for: desktopFile)
+        XCTAssertTrue(direct.hasAccess(to: desktop))
+        XCTAssertTrue(direct.hasAccess(to: desktopFile))
+        XCTAssertNotNil(direct.beginAccess(to: desktopFile))
+
+        let reloaded = DirectAccessManager(
+            userDefaults: userDefaults,
+            protectedRoots: [desktop]
+        )
+        XCTAssertTrue(reloaded.hasAccess(to: desktop))
+        XCTAssertTrue(reloaded.hasAccess(to: desktopFile))
+
+        // Revoking locks it again
+        reloaded.removeBookmark(for: desktop)
+        XCTAssertFalse(reloaded.hasAccess(to: desktop))
+    }
+
     func testStaleBookmarkRefreshUsesSecurityScope() throws {
         let rootURL = URL(fileURLWithPath: "/Users/alice/StaleFolder", isDirectory: true)
         let events = LockedStringArray()

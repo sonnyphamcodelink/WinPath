@@ -8,6 +8,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let kEventIDReveal: AEEventID = 0x6D766973     // 'mvis'
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DIRECT_BUILD
+        LaunchAtLoginManager.shared.enableDefaultIfNeeded()
+        #endif
+
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
 

@@ -18,6 +18,7 @@ struct MacExplorerApp: App {
 
         Settings {
             SettingsView(sharedState: sharedState)
+                .preferredColorScheme(sharedState.preferences.appearanceMode.preferredColorScheme)
         }
     }
 }
@@ -29,6 +30,7 @@ private struct ExplorerCommands: Commands {
     var body: some Commands {
         let isTextActive = sharedState.isEditingText
         let isEditableTextActive = sharedState.isEditingEditableText
+        let isTerminalActive = sharedState.isTerminalFocused
 
         // MARK: File Menu Additions
         CommandGroup(after: .newItem) {
@@ -49,6 +51,17 @@ private struct ExplorerCommands: Commands {
 
             Divider()
 
+            Button("Open") {
+                viewModel?.openSelectedItems()
+            }
+            .keyboardShortcut("o", modifiers: .command)
+            .disabled(viewModel?.hasSelection != true || isTerminalActive)
+
+            Button("Rename") {
+                viewModel?.triggerInlineRenameForSelection()
+            }
+            .disabled(viewModel?.selectedItems.count != 1 || isTerminalActive)
+
             Button("Get Info") {
                 viewModel?.showGetInfoForSelection()
             }
@@ -60,18 +73,18 @@ private struct ExplorerCommands: Commands {
             Button("Move to Trash") {
                 if let textView = activeTextView, textView.isEditable {
                     NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil)
-                } else {
+                } else if !isTerminalActive {
                     viewModel?.trashSelectedItems()
                 }
             }
             .keyboardShortcut(.delete, modifiers: .command)
-            .disabled(viewModel?.hasSelection != true && !isEditableTextActive)
+            .disabled((viewModel?.hasSelection != true || isTerminalActive) && !isEditableTextActive)
 
             Button("Delete Permanently…") {
                 viewModel?.requestPermanentDeleteSelectedItems()
             }
             .keyboardShortcut(.delete, modifiers: [.command, .option])
-            .disabled(viewModel?.hasSelection != true)
+            .disabled(viewModel?.hasSelection != true || isTerminalActive)
         }
 
         // MARK: Edit Menu — Undo / Redo
@@ -79,22 +92,22 @@ private struct ExplorerCommands: Commands {
             Button(isEditableTextActive ? "Undo" : (viewModel?.undoMenuTitle ?? "Undo")) {
                 if let textView = activeTextView, textView.isEditable {
                     NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-                } else {
+                } else if !isTerminalActive {
                     viewModel?.undo()
                 }
             }
             .keyboardShortcut("z", modifiers: .command)
-            .disabled(viewModel?.canUndo != true && !isEditableTextActive)
+            .disabled((viewModel?.canUndo != true || isTerminalActive) && !isEditableTextActive)
 
             Button(isEditableTextActive ? "Redo" : (viewModel?.redoMenuTitle ?? "Redo")) {
                 if let textView = activeTextView, textView.isEditable {
                     NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
-                } else {
+                } else if !isTerminalActive {
                     viewModel?.redo()
                 }
             }
             .keyboardShortcut("z", modifiers: [.command, .shift])
-            .disabled(viewModel?.canRedo != true && !isEditableTextActive)
+            .disabled((viewModel?.canRedo != true || isTerminalActive) && !isEditableTextActive)
         }
 
         // MARK: Edit Menu — Cut / Copy / Paste / Copy as Path / Select All / Quick Filter
@@ -102,22 +115,22 @@ private struct ExplorerCommands: Commands {
             Button("Cut") {
                 if let textView = activeTextView, textView.isEditable {
                     NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
-                } else {
+                } else if !isTerminalActive {
                     viewModel?.cutSelectedItems()
                 }
             }
             .keyboardShortcut("x", modifiers: .command)
-            .disabled(viewModel?.hasSelection != true && !isEditableTextActive)
+            .disabled((viewModel?.hasSelection != true || isTerminalActive) && !isEditableTextActive)
 
             Button("Copy") {
-                if activeTextView != nil {
+                if activeTextView != nil || isTerminalActive {
                     NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
                 } else {
                     viewModel?.copySelectedItems()
                 }
             }
             .keyboardShortcut("c", modifiers: .command)
-            .disabled(viewModel?.hasSelection != true && !isTextActive)
+            .disabled(viewModel?.hasSelection != true && !isTextActive && !isTerminalActive)
 
             Button("Copy as Path") {
                 viewModel?.copySelectedOrCurrentAsPath(style: .posix)
@@ -126,26 +139,26 @@ private struct ExplorerCommands: Commands {
             .disabled(viewModel == nil)
 
             Button("Paste") {
-                if let textView = activeTextView, textView.isEditable {
+                if (activeTextView?.isEditable == true) || isTerminalActive {
                     NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
                 } else {
                     viewModel?.pasteIntoCurrentDirectory()
                 }
             }
             .keyboardShortcut("v", modifiers: .command)
-            .disabled(viewModel?.hasPasteableFiles != true && !isEditableTextActive)
+            .disabled(viewModel?.hasPasteableFiles != true && !isEditableTextActive && !isTerminalActive)
 
             Divider()
 
             Button("Select All") {
-                if activeTextView != nil {
+                if activeTextView != nil || isTerminalActive {
                     NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
                 } else {
                     viewModel?.selectAll()
                 }
             }
             .keyboardShortcut("a", modifiers: .command)
-            .disabled(viewModel == nil && !isTextActive)
+            .disabled(viewModel == nil && !isTextActive && !isTerminalActive)
 
             Divider()
 
@@ -177,6 +190,22 @@ private struct ExplorerCommands: Commands {
             }
             .keyboardShortcut(".", modifiers: [.command, .shift])
             .disabled(viewModel == nil)
+
+            Button(viewModel?.isPreviewPaneVisible == true ? "Hide Preview Pane" : "Show Preview Pane") {
+                viewModel?.togglePreviewPane()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(viewModel == nil)
+
+            #if DIRECT_BUILD
+            Divider()
+
+            Button(viewModel?.isTerminalVisible == true ? "Hide Terminal" : "Show Terminal") {
+                viewModel?.toggleTerminal()
+            }
+            .keyboardShortcut("`", modifiers: .control)
+            .disabled(viewModel == nil)
+            #endif
         }
 
         // MARK: Go Menu

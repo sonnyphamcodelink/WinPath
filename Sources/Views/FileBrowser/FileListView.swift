@@ -12,6 +12,8 @@ struct FileListView: NSViewRepresentable {
     let cutURLs: Set<URL>
     let hasPasteableFiles: Bool
     @Binding var renameRequestURL: URL?
+    let themeStyle: AppThemeStyle
+    let iconSize: Double
     let isPinned: (URL) -> Bool
     let actions: FileBrowserActions
 
@@ -127,6 +129,8 @@ struct FileListView: NSViewRepresentable {
         private var urlToRow: [String: Int] = [:]
         private var cutPaths: Set<String> = []
         private var lastSortSpec: SortSpec?
+        private var lastThemeStyle: AppThemeStyle?
+        private var lastIconSize: Double = 0
 
         private var isUpdatingSelection = false
         private var isUpdatingSort = false
@@ -166,8 +170,17 @@ struct FileListView: NSViewRepresentable {
             let canonicalCut = Set(newParent.cutURLs.map(\.canonicalFilePath))
             let itemsChanged = oldItems != newParent.items
             let cutChanged = oldCutPaths != canonicalCut
+            let clampedIconSize = AppPreferences.clampListIconSize(newParent.iconSize)
+            let iconSizeChanged = abs(clampedIconSize - lastIconSize) > 0.25
+            let themeChanged = lastThemeStyle != newParent.themeStyle
+            if themeChanged || iconSizeChanged {
+                lastThemeStyle = newParent.themeStyle
+                lastIconSize = clampedIconSize
+                tableView.rowHeight = max(24, CGFloat(clampedIconSize) + 8)
+                iconCache.removeAllObjects()
+            }
 
-            if itemsChanged {
+            if itemsChanged || themeChanged || iconSizeChanged {
                 items = newParent.items
                 var map: [String: Int] = [:]
                 map.reserveCapacity(items.count)
@@ -292,8 +305,9 @@ struct FileListView: NSViewRepresentable {
             case ColumnID.name:
                 let cell = (tableView.makeView(withIdentifier: ColumnID.name, owner: self) as? FileNameCellView)
                     ?? FileNameCellView(identifier: ColumnID.name)
-                let icon = cachedIcon(for: item.url)
-                cell.configure(name: item.name, icon: icon, tags: item.tags, alpha: alpha)
+                let iconSize = CGFloat(AppPreferences.clampListIconSize(parent.iconSize))
+                let icon = cachedIcon(for: item, size: iconSize)
+                cell.configure(name: item.name, icon: icon, iconSize: iconSize, tags: item.tags, alpha: alpha)
                 return cell
 
             case ColumnID.dateModified:
@@ -572,13 +586,13 @@ struct FileListView: NSViewRepresentable {
             return (pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]) ?? []
         }
 
-        private func cachedIcon(for url: URL) -> NSImage {
-            let key = url.path as NSString
+        private func cachedIcon(for item: FileItem, size: CGFloat) -> NSImage {
+            let bucket = Int(size.rounded())
+            let key = "\(parent.themeStyle.rawValue):\(bucket):\(item.url.path)" as NSString
             if let cached = iconCache.object(forKey: key) {
                 return cached
             }
-            let icon = NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
-            icon.size = NSSize(width: 16, height: 16)
+            let icon = ThemedIconProvider.shared.icon(for: item, theme: parent.themeStyle, size: size)
             iconCache.setObject(icon, forKey: key)
             return icon
         }
@@ -628,12 +642,17 @@ private final class FileNameCellView: NSTableCellView {
     let nameField = NSTextField(labelWithString: "")
     let tagDotsView = TagDotsView()
 
+    private let iconWidthConstraint: NSLayoutConstraint
+    private let iconHeightConstraint: NSLayoutConstraint
+
     init(identifier: NSUserInterfaceItemIdentifier) {
+        self.iconWidthConstraint = iconView.widthAnchor.constraint(equalToConstant: 16)
+        self.iconHeightConstraint = iconView.heightAnchor.constraint(equalToConstant: 16)
         super.init(frame: .zero)
         self.identifier = identifier
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.imageScaling = .scaleProportionallyDown
+        iconView.imageScaling = .scaleProportionallyUpOrDown
 
         nameField.translatesAutoresizingMaskIntoConstraints = false
         nameField.isEditable = false
@@ -657,10 +676,10 @@ private final class FileNameCellView: NSTableCellView {
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 16),
-            iconView.heightAnchor.constraint(equalToConstant: 16),
+            iconWidthConstraint,
+            iconHeightConstraint,
 
-            nameField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
+            nameField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 7),
             nameField.centerYAnchor.constraint(equalTo: centerYAnchor),
 
             tagDotsView.leadingAnchor.constraint(greaterThanOrEqualTo: nameField.trailingAnchor, constant: 6),
@@ -674,9 +693,13 @@ private final class FileNameCellView: NSTableCellView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(name: String, icon: NSImage, tags: [FinderTag], alpha: CGFloat) {
+    func configure(name: String, icon: NSImage, iconSize: CGFloat, tags: [FinderTag], alpha: CGFloat) {
         if !nameField.isEditable {
             nameField.stringValue = name
+        }
+        if abs(iconWidthConstraint.constant - iconSize) > 0.25 {
+            iconWidthConstraint.constant = iconSize
+            iconHeightConstraint.constant = iconSize
         }
         iconView.image = icon
         tagDotsView.configure(tags: tags)

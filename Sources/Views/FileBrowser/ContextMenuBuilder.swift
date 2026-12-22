@@ -167,7 +167,7 @@ struct ContextMenuBuilder {
 
         if let folderItem = singleItem, folderItem.isNavigableDirectory {
             let pinned = isPinned(folderItem.url)
-            let pinTitle = pinned ? "Unpin from Quick Access" : "Pin to Quick Access"
+            let pinTitle = pinned ? "Remove from Favorites" : "Add to Favorites"
             menu.addItem(ClosureMenuItem(title: pinTitle) {
                 actions.pinOrUnpin(folderItem)
             })

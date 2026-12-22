@@ -119,4 +119,58 @@ final class PaneStateTests: XCTestCase {
             "Expected selection \(pane.selection) to contain displayed item URL \(displayedChild.url)"
         )
     }
+
+    @MainActor
+    func testRecentsModeEnterApplyNavigateAndBack() throws {
+        let fileA = tempRoot.appendingPathComponent("Older.txt")
+        let fileB = tempRoot.appendingPathComponent("Newer.txt")
+        try Data("a".utf8).write(to: fileA)
+        try Data("b".utf8).write(to: fileB)
+
+        let pane = PaneState(initialURL: tempRoot)
+        let originalSort = pane.sortSpec
+        XCTAssertFalse(pane.isShowingRecents)
+
+        pane.enterRecents()
+        XCTAssertTrue(pane.isShowingRecents)
+        XCTAssertTrue(pane.isLoadingRecents)
+        XCTAssertFalse(pane.canGoUp)
+        XCTAssertTrue(pane.canGoBack)
+        XCTAssertEqual(pane.sortSpec.field, .dateModified)
+        XCTAssertFalse(pane.sortSpec.ascending)
+
+        let olderItem = FileItem(
+            url: fileA,
+            name: "Older.txt",
+            isDirectory: false,
+            isPackage: false,
+            isHidden: false,
+            isSymlink: false,
+            size: 1,
+            modifiedDate: Date(timeIntervalSince1970: 1_000),
+            kindDescription: "Plain Text",
+            tags: []
+        )
+        let newerItem = FileItem(
+            url: fileB,
+            name: "Newer.txt",
+            isDirectory: false,
+            isPackage: false,
+            isHidden: false,
+            isSymlink: false,
+            size: 1,
+            modifiedDate: Date(timeIntervalSince1970: 2_000),
+            kindDescription: "Plain Text",
+            tags: []
+        )
+        pane.applyRecentsItems([olderItem, newerItem])
+        XCTAssertFalse(pane.isLoadingRecents)
+        XCTAssertEqual(pane.displayedItems.map(\.name), ["Newer.txt", "Older.txt"])
+
+        // Going back exits Recents and restores previous folder & sortSpec
+        pane.goBack()
+        XCTAssertFalse(pane.isShowingRecents)
+        XCTAssertEqual(pane.currentURL, tempRoot)
+        XCTAssertEqual(pane.sortSpec, originalSort)
+    }
 }

@@ -106,6 +106,54 @@ final class SidebarStoreTests: XCTestCase {
         XCTAssertEqual(names, ["Home", "Desktop", "Documents", "Downloads", "Pictures", "Music"])
         XCTAssertTrue(store.isPinned(URL(fileURLWithPath: ungrantedHome.path, isDirectory: false)))
     }
+
+    @MainActor
+    func testPinAtIndexInsertsMovesExistingAndPersists() throws {
+        let folderA = tempRoot.appendingPathComponent("Alpha", isDirectory: true)
+        let folderB = tempRoot.appendingPathComponent("Beta", isDirectory: true)
+        let folderC = tempRoot.appendingPathComponent("Gamma", isDirectory: true)
+        let folderD = tempRoot.appendingPathComponent("Delta", isDirectory: true)
+        for dir in [folderA, folderB, folderC, folderD] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        let store = SidebarStore(userDefaults: userDefaults)
+        for fav in store.favorites {
+            store.unpin(fav.url)
+        }
+
+        store.pin(folderA)
+        store.pin(folderC)
+        // Insert Beta at index 1 (between Alpha and Gamma)
+        store.pin(folderB, at: 1)
+        XCTAssertEqual(store.favorites.map(\.url), [folderA, folderB, folderC])
+
+        // Insert Delta clamped at beginning and then beyond end
+        store.pin(folderD, at: -5)
+        XCTAssertEqual(store.favorites.map(\.url), [folderD, folderA, folderB, folderC])
+
+        // Pinning an already-pinned folder at a new index moves it instead of duplicating
+        let originalAlphaID = try XCTUnwrap(store.favorites.first(where: { $0.url == folderA })?.id)
+        store.pin(folderA, at: 4)
+        XCTAssertEqual(store.favorites.map(\.url), [folderD, folderB, folderC, folderA])
+        XCTAssertEqual(store.favorites.last?.id, originalAlphaID)
+
+        // Move by UUID upward (Alpha -> index 0)
+        store.moveFavorite(id: originalAlphaID, toOffset: 0)
+        XCTAssertEqual(store.favorites.map(\.url), [folderA, folderD, folderB, folderC])
+
+        // Move by UUID downward (Alpha -> offset 3, i.e., after Beta)
+        store.moveFavorite(id: originalAlphaID, toOffset: 3)
+        XCTAssertEqual(store.favorites.map(\.url), [folderD, folderB, folderA, folderC])
+
+        // Unknown UUID is a no-op
+        store.moveFavorite(id: UUID(), toOffset: 0)
+        XCTAssertEqual(store.favorites.map(\.url), [folderD, folderB, folderA, folderC])
+
+        // Verify persistence
+        let reloaded = SidebarStore(userDefaults: userDefaults)
+        XCTAssertEqual(reloaded.favorites.map(\.url), [folderD, folderB, folderA, folderC])
+    }
 }
 
 private final class DenyingAccessManager: AccessManager {

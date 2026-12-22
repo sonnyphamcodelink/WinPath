@@ -4,12 +4,15 @@ import SwiftUI
 
 struct TopNavigationBar: View {
     let currentURL: URL
+    var isShowingRecents: Bool = false
     let canGoBack: Bool
     let canGoForward: Bool
     let canGoUp: Bool
     @Binding var isEditingAddressBar: Bool
     @Binding var isQuickFilterVisible: Bool
     let hasActiveQuickFilter: Bool
+    var isTerminalVisible: Bool = false
+    var shortcutStyle: ShortcutStyle = .macOS
 
     let onGoBack: () -> Void
     let onGoForward: () -> Void
@@ -22,29 +25,30 @@ struct TopNavigationBar: View {
     let isNavigableDirectory: (URL) -> Bool
     var hasAccess: ((URL) -> Bool)? = nil
     let onOpenInTerminal: () -> Void
-    let onOpenInEditor: () -> Void
+
+    @Environment(\.appTheme) private var appTheme
 
     var body: some View {
         HStack(spacing: 8) {
             // Navigation controls: Back, Forward, Up
             HStack(spacing: 2) {
                 TopBarIconButton(
-                    systemImage: "chevron.left",
-                    help: "Back (⌘[)",
+                    systemImage: appTheme.toolbarSymbol(for: .back),
+                    help: shortcutStyle == .windows ? "Back (⌥← or ⌘[)" : "Back (⌘[)",
                     isDisabled: !canGoBack,
                     action: onGoBack
                 )
 
                 TopBarIconButton(
-                    systemImage: "chevron.right",
-                    help: "Forward (⌘])",
+                    systemImage: appTheme.toolbarSymbol(for: .forward),
+                    help: shortcutStyle == .windows ? "Forward (⌥→ or ⌘])" : "Forward (⌘])",
                     isDisabled: !canGoForward,
                     action: onGoForward
                 )
 
                 TopBarIconButton(
-                    systemImage: "arrow.up",
-                    help: "Enclosing Folder (⌘↑)",
+                    systemImage: appTheme.toolbarSymbol(for: .up),
+                    help: shortcutStyle == .windows ? "Enclosing Folder (⌫ or ⌘↑)" : "Enclosing Folder (⌘↑)",
                     isDisabled: !canGoUp,
                     action: onGoUp
                 )
@@ -53,6 +57,7 @@ struct TopNavigationBar: View {
             // Wide Windows-style Address Bar
             AddressBarView(
                 currentURL: currentURL,
+                isShowingRecents: isShowingRecents,
                 isEditing: $isEditingAddressBar,
                 onNavigateDirectory: onNavigateDirectory,
                 onRequestSandboxAccess: onRequestSandboxAccess,
@@ -64,18 +69,15 @@ struct TopNavigationBar: View {
             )
             .frame(maxWidth: .infinity)
 
-            // Quick Launch (Terminal, Editor) + Quick Filter toggle
+            // Terminal + Quick Filter toggle
             HStack(spacing: 2) {
                 TopBarIconButton(
-                    systemImage: "terminal",
-                    help: "Open Current Folder in Terminal",
+                    systemImage: appTheme.toolbarSymbol(for: .terminal),
+                    help: BuildFlavor.isAppStore
+                        ? "Open Current Folder in Terminal"
+                        : "Toggle Integrated Terminal (⌃`)",
+                    isActive: isTerminalVisible,
                     action: onOpenInTerminal
-                )
-
-                TopBarIconButton(
-                    systemImage: "chevron.left.forwardslash.chevron.right",
-                    help: "Open Current Folder in Editor",
-                    action: onOpenInEditor
                 )
 
                 Divider()
@@ -84,8 +86,8 @@ struct TopNavigationBar: View {
 
                 TopBarIconButton(
                     systemImage: (isQuickFilterVisible || hasActiveQuickFilter)
-                        ? "line.3.horizontal.decrease.circle.fill"
-                        : "line.3.horizontal.decrease.circle",
+                        ? appTheme.toolbarSymbol(for: .filterActive)
+                        : appTheme.toolbarSymbol(for: .filter),
                     help: "Filter Current Folder (⌘F)",
                     isActive: isQuickFilterVisible || hasActiveQuickFilter
                 ) {
@@ -95,7 +97,7 @@ struct TopNavigationBar: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(appTheme.topBarBackground)
     }
 }
 
@@ -106,6 +108,7 @@ private struct TopBarIconButton: View {
     var isActive: Bool = false
     let action: () -> Void
 
+    @Environment(\.appTheme) private var appTheme
     @State private var isHovering = false
 
     var body: some View {
@@ -115,15 +118,15 @@ private struct TopBarIconButton: View {
                 .foregroundStyle(
                     isDisabled
                         ? Color.secondary.opacity(0.4)
-                        : (isActive ? Color.accentColor : Color.primary.opacity(0.85))
+                        : (isActive ? appTheme.accentColor : Color.primary.opacity(0.85))
                 )
                 .frame(width: 26, height: 26)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: appTheme.controlCornerRadius, style: .continuous)
                         .fill(
                             isActive
-                                ? Color.accentColor.opacity(0.14)
-                                : (isHovering && !isDisabled ? Color.primary.opacity(0.08) : Color.clear)
+                                ? appTheme.selectionFill
+                                : (isHovering && !isDisabled ? appTheme.hoverFill : Color.clear)
                         )
                 )
         }

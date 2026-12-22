@@ -35,7 +35,7 @@ struct SandboxOnboardingView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Because this is the Mac App Store sandboxed build, macOS asks you to approve the folders WinPath can read and manage.")
+                Text("To keep your files private and secure, macOS asks you to approve the folders WinPath can read and manage.")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
 

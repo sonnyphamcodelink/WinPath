@@ -42,6 +42,7 @@ struct FileBrowserActions {
     var dropURLsOntoFolder: ([URL], URL, Bool) -> Void = { _, _, _ in }
     var triggerInlineRenameRequest: (URL) -> Void = { _ in }
     var deleteKeyMovesToTrash: Bool = true
+    var shortcutStyle: ShortcutStyle = .macOS
 }
 
 extension FinderTag {
@@ -90,14 +91,22 @@ enum FileBrowserKeyHandler {
         switch event.keyCode {
         case 36, 76: // Return / Keypad Enter
             if modifiers.isEmpty {
-                if !selectedItems.isEmpty {
-                    actions.openItems(selectedItems)
-                    return true
+                switch actions.shortcutStyle {
+                case .windows:
+                    if !selectedItems.isEmpty {
+                        actions.openItems(selectedItems)
+                        return true
+                    }
+                case .macOS:
+                    if selectedItems.count == 1 {
+                        onStartInlineRename()
+                        return true
+                    }
                 }
             }
 
         case 120: // F2
-            if modifiers.isEmpty {
+            if modifiers.isEmpty, actions.shortcutStyle == .windows {
                 if selectedItems.count == 1 {
                     onStartInlineRename()
                     return true
@@ -112,8 +121,10 @@ enum FileBrowserKeyHandler {
 
         case 51: // Backspace (Delete backward)
             if modifiers.isEmpty {
-                actions.goUp()
-                return true
+                if actions.shortcutStyle == .windows {
+                    actions.goUp()
+                    return true
+                }
             } else if modifiers == .command {
                 if !selectedItems.isEmpty {
                     actions.trashSelection(selectedItems)
@@ -139,6 +150,12 @@ enum FileBrowserKeyHandler {
                 }
             }
 
+        case 125: // Down Arrow
+            if modifiers == .command, !selectedItems.isEmpty {
+                actions.openItems(selectedItems)
+                return true
+            }
+
         case 126: // Up Arrow
             if modifiers == .command {
                 actions.goUp()
@@ -146,13 +163,13 @@ enum FileBrowserKeyHandler {
             }
 
         case 123: // Left Arrow
-            if modifiers == .option {
+            if modifiers == .option, actions.shortcutStyle == .windows {
                 actions.goBack()
                 return true
             }
 
         case 124: // Right Arrow
-            if modifiers == .option {
+            if modifiers == .option, actions.shortcutStyle == .windows {
                 actions.goForward()
                 return true
             }
@@ -170,6 +187,11 @@ enum FileBrowserKeyHandler {
         if let chars = event.charactersIgnoringModifiers?.lowercased() {
             if modifiers == .command {
                 switch chars {
+                case "o":
+                    if !selectedItems.isEmpty {
+                        actions.openItems(selectedItems)
+                        return true
+                    }
                 case "[":
                     actions.goBack()
                     return true

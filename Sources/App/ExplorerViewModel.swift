@@ -35,6 +35,7 @@ final class SharedAppState {
     var accessRevision: Int = 0
     private(set) var isEditingText: Bool = false
     private(set) var isEditingEditableText: Bool = false
+    private(set) var isTerminalFocused: Bool = false
 
     private let observerBag = NotificationObserverBag()
 
@@ -51,6 +52,12 @@ final class SharedAppState {
         accessRevision &+= 1
     }
 
+    func setTerminalFocused(_ focused: Bool) {
+        if isTerminalFocused != focused {
+            isTerminalFocused = focused
+        }
+    }
+
     func refreshTextEditingState() {
         let textView = NSApp.keyWindow?.firstResponder as? NSTextView
         let isText = textView != nil
@@ -60,6 +67,9 @@ final class SharedAppState {
         }
         if isEditingEditableText != isEditable {
             isEditingEditableText = isEditable
+        }
+        if (isText || NSApp.keyWindow == nil) && isTerminalFocused {
+            isTerminalFocused = false
         }
     }
 
@@ -135,14 +145,19 @@ final class ExplorerViewModel {
     let sidebarStore: SidebarStore
     let cutCoordinator: CutPasteCoordinator
     private let fileOperations = FileOperationService()
+    private let recentsLoader = RecentsLoader()
 
     private(set) var undoHistory = UndoHistory()
 
     // Window UI State
+    let terminalController = EmbeddedTerminalController()
     var renameRequestURL: URL? = nil
     var isEditingAddressBar: Bool = false
     var isQuickFilterVisible: Bool = false
     var quickFilterFocusNonce: Int = 0
+    var isTerminalVisible: Bool = false
+    var terminalFocusNonce: Int = 0
+    var isPreviewPaneVisible: Bool = false
     var operationProgress: OperationProgressSummary? = nil
     var pendingConflict: ConflictPrompt? = nil
     var getInfoItem: FileItem? = nil
@@ -198,6 +213,12 @@ final class ExplorerViewModel {
             accessManager: manager,
             homeDirectory: homeURL
         )
+        self.terminalController.onFocusChange = { [weak sharedState] focused in
+            sharedState?.setTerminalFocused(focused)
+        }
+        self.terminalController.onRequestHide = { [weak self] in
+            self?.closeTerminal()
+        }
     }
 
     // MARK: - Computed Properties
@@ -275,13 +296,7 @@ final class ExplorerViewModel {
             self?.handleReveal(urls: urls, openIfSingleDirectory: openIfSingleDirectory)
         }
 
-        if !hasCheckedInitialOnboarding {
-            hasCheckedInitialOnboarding = true
-            if accessManager.isSandboxed && accessManager.authorizedRoots().isEmpty {
-                showSandboxOnboarding = true
-            }
-        }
-
+        hasCheckedInitialOnboarding = true
         refreshPasteboardState()
     }
 
@@ -291,6 +306,8 @@ final class ExplorerViewModel {
             revealHandlerID = nil
         }
         cancelCurrentOperation()
+        recentsLoader.cancel()
+        terminalController.terminate()
     }
 
     func refreshPasteboardState() {
@@ -323,16 +340,53 @@ final class ExplorerViewModel {
 
     func navigate(to url: URL) {
         let target = url.standardizedFileURL
-        if accessManager.isSandboxed && !accessManager.hasAccess(to: target) {
+        if !accessManager.hasAccess(to: target) {
             requestSandboxAccess(for: target, retryAction: .navigateDirectory(target))
             return
         }
+        recentsLoader.cancel()
         paneState.navigate(to: target)
+    }
+
+    func showRecents() {
+        paneState.enterRecents()
+        loadRecentsItems()
+    }
+
+    private func loadRecentsItems() {
+        let home = BuildFlavor.realUserHomeDirectoryURL
+        let rawScopes: [URL]
+        if accessManager.isSandboxed {
+            rawScopes = accessManager.authorizedRoots()
+        } else {
+            let standardFolders = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music"].map {
+                home.appendingPathComponent($0, isDirectory: true)
+            }
+            rawScopes = standardFolders + sidebarStore.favorites.map(\.url)
+        }
+        let scopes = rawScopes.filter { accessManager.hasAccess(to: $0) }
+
+        recentsLoader.loadRecents(
+            searchScopes: scopes,
+            homeDirectory: home,
+            includeHidden: paneState.showHiddenFiles,
+            limit: 150
+        ) { [weak self] items in
+            self?.paneState.applyRecentsItems(items)
+        }
+    }
+
+    private func refreshCurrentView() {
+        if paneState.isShowingRecents {
+            loadRecentsItems()
+        } else {
+            paneState.refresh()
+        }
     }
 
     func launchFile(_ fileURL: URL) {
         let target = fileURL.standardizedFileURL
-        if accessManager.isSandboxed && !accessManager.hasAccess(to: target) {
+        if !accessManager.hasAccess(to: target) {
             requestSandboxAccess(for: target, retryAction: .launchFile(target))
             return
         }
@@ -390,7 +444,7 @@ final class ExplorerViewModel {
         }
 
         let candidateURL = URL(fileURLWithPath: normalized).standardizedFileURL
-        if accessManager.isSandboxed && !accessManager.hasAccess(to: candidateURL) {
+        if !accessManager.hasAccess(to: candidateURL) {
             requestSandboxAccess(
                 for: candidateURL,
                 retryAction: .openAddressBarPath(rawInput: rawInput, revealInParent: revealInParent)
@@ -429,7 +483,7 @@ final class ExplorerViewModel {
     func revealFile(_ fileURL: URL) {
         let target = fileURL.standardizedFileURL
         let parent = target.deletingLastPathComponent().standardizedFileURL
-        if accessManager.isSandboxed && !accessManager.hasAccess(to: parent) {
+        if !accessManager.hasAccess(to: parent) {
             requestSandboxAccess(for: parent, retryAction: .revealURLs([target], openIfSingleDirectory: false))
             return
         }
@@ -437,14 +491,17 @@ final class ExplorerViewModel {
     }
 
     func goBack() {
+        recentsLoader.cancel()
         paneState.goBack()
     }
 
     func goForward() {
+        recentsLoader.cancel()
         paneState.goForward()
     }
 
     func goUp() {
+        recentsLoader.cancel()
         paneState.goUp()
     }
 
@@ -464,6 +521,13 @@ final class ExplorerViewModel {
 
     func toggleHiddenFiles() {
         paneState.toggleHiddenFiles()
+        if paneState.isShowingRecents {
+            loadRecentsItems()
+        }
+    }
+
+    func togglePreviewPane() {
+        isPreviewPaneVisible.toggle()
     }
 
     func setViewMode(_ mode: ViewMode) {
@@ -548,70 +612,103 @@ final class ExplorerViewModel {
             ? standardized.deletingLastPathComponent()
             : standardized
 
+        let handleGranted: ([URL]) -> Void = { [weak self] grantedURLs in
+            guard let self, let chosenURL = grantedURLs.first else { return }
+            self.showSandboxOnboarding = false
+
+            if let retryAction {
+                switch retryAction {
+                case let .navigateDirectory(target):
+                    if self.accessManager.hasAccess(to: target) {
+                        self.paneState.navigate(to: target)
+                    } else {
+                        self.paneState.navigate(to: chosenURL)
+                    }
+                case let .launchFile(fileURL):
+                    if self.accessManager.hasAccess(to: fileURL) {
+                        let scope = self.accessManager.beginAccess(to: fileURL)
+                        withExtendedLifetime(scope) {
+                            ExternalAppLauncher.openFile(fileURL)
+                        }
+                    } else {
+                        self.paneState.navigate(to: chosenURL)
+                    }
+                case let .revealURLs(urls, openIfSingleDirectory):
+                    if let first = urls.first,
+                       self.accessManager.hasAccess(to: first.deletingLastPathComponent())
+                       || (openIfSingleDirectory && urls.count == 1 && self.accessManager.hasAccess(to: first)) {
+                        self.performReveal(urls: urls, openIfSingleDirectory: openIfSingleDirectory)
+                    } else {
+                        self.paneState.navigate(to: chosenURL)
+                    }
+                case let .openAddressBarPath(rawInput, revealInParent):
+                    let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
+                    let normalized = PathNormalizer.normalize(
+                        rawInput,
+                        relativeTo: self.paneState.currentURL,
+                        homeDirectory: homePath
+                    )
+                    let candidate = URL(fileURLWithPath: normalized).standardizedFileURL
+                    if !normalized.isEmpty && self.accessManager.hasAccess(to: candidate) {
+                        let result = self.submitAddressBarPath(rawInput, revealInParent: revealInParent)
+                        if case let .notFound(missingPath) = result {
+                            self.reportError("Path not found: \(missingPath)")
+                        }
+                    } else {
+                        self.paneState.navigate(to: chosenURL)
+                    }
+                }
+            } else if self.accessManager.hasAccess(to: standardized) {
+                if exists && !isDir.boolValue {
+                    self.paneState.navigate(
+                        to: standardized.deletingLastPathComponent(),
+                        selecting: [standardized]
+                    )
+                } else {
+                    self.paneState.navigate(to: standardized)
+                }
+            } else {
+                self.paneState.navigate(to: chosenURL)
+            }
+        }
+
+        if !accessManager.isSandboxed {
+            let folderName = panelDirectory.lastPathComponent.isEmpty ? "/" : panelDirectory.lastPathComponent
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "Allow WinPath to access \"\(folderName)\"?"
+            alert.informativeText = "WinPath needs your permission to view and manage files in \"\(folderName)\"."
+            alert.addButton(withTitle: "Allow")
+            alert.addButton(withTitle: "Don't Allow")
+
+            guard alert.runModal() == .alertFirstButtonReturn else {
+                return
+            }
+
+            do {
+                try accessManager.storeBookmark(for: panelDirectory)
+            } catch {
+                reportError(error.localizedDescription)
+                return
+            }
+            sharedState.notifyAccessChanged()
+            syncAccessState()
+            handleGranted([panelDirectory])
+            if paneState.lastError != nil,
+               paneState.currentURL.canonicalFilePath == panelDirectory.canonicalFilePath {
+                accessManager.removeBookmark(for: panelDirectory)
+                sharedState.notifyAccessChanged()
+                syncAccessState()
+            }
+            return
+        }
+
         presentFolderAccessPanel(
-            title: "Grant Folder Access",
+            title: "Allow Folder Access",
             message: "Allow WinPath to access \"\(panelDirectory.lastPathComponent)\".",
             directoryURL: panelDirectory,
             allowsMultipleSelection: false,
-            onGranted: { [weak self] grantedURLs in
-                guard let self, let chosenURL = grantedURLs.first else { return }
-                self.showSandboxOnboarding = false
-
-                if let retryAction {
-                    switch retryAction {
-                    case let .navigateDirectory(target):
-                        if self.accessManager.hasAccess(to: target) {
-                            self.paneState.navigate(to: target)
-                        } else {
-                            self.paneState.navigate(to: chosenURL)
-                        }
-                    case let .launchFile(fileURL):
-                        if self.accessManager.hasAccess(to: fileURL) {
-                            let scope = self.accessManager.beginAccess(to: fileURL)
-                            withExtendedLifetime(scope) {
-                                ExternalAppLauncher.openFile(fileURL)
-                            }
-                        } else {
-                            self.paneState.navigate(to: chosenURL)
-                        }
-                    case let .revealURLs(urls, openIfSingleDirectory):
-                        if let first = urls.first,
-                           self.accessManager.hasAccess(to: first.deletingLastPathComponent())
-                           || (openIfSingleDirectory && urls.count == 1 && self.accessManager.hasAccess(to: first)) {
-                            self.performReveal(urls: urls, openIfSingleDirectory: openIfSingleDirectory)
-                        } else {
-                            self.paneState.navigate(to: chosenURL)
-                        }
-                    case let .openAddressBarPath(rawInput, revealInParent):
-                        let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
-                        let normalized = PathNormalizer.normalize(
-                            rawInput,
-                            relativeTo: self.paneState.currentURL,
-                            homeDirectory: homePath
-                        )
-                        let candidate = URL(fileURLWithPath: normalized).standardizedFileURL
-                        if !normalized.isEmpty && self.accessManager.hasAccess(to: candidate) {
-                            let result = self.submitAddressBarPath(rawInput, revealInParent: revealInParent)
-                            if case let .notFound(missingPath) = result {
-                                self.reportError("Path not found: \(missingPath)")
-                            }
-                        } else {
-                            self.paneState.navigate(to: chosenURL)
-                        }
-                    }
-                } else if self.accessManager.hasAccess(to: standardized) {
-                    if exists && !isDir.boolValue {
-                        self.paneState.navigate(
-                            to: standardized.deletingLastPathComponent(),
-                            selecting: [standardized]
-                        )
-                    } else {
-                        self.paneState.navigate(to: standardized)
-                    }
-                } else {
-                    self.paneState.navigate(to: chosenURL)
-                }
-            },
+            onGranted: handleGranted,
             onError: { [weak self] message in
                 self?.reportError(message)
             }
@@ -629,7 +726,7 @@ final class ExplorerViewModel {
         let panel = NSOpenPanel()
         panel.title = title
         panel.message = message
-        panel.prompt = "Grant Access"
+        panel.prompt = "Allow"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = allowsMultipleSelection
@@ -663,7 +760,7 @@ final class ExplorerViewModel {
         let homePath = BuildFlavor.realUserHomeDirectoryURL.path(percentEncoded: false)
         let targetCheckURL: URL
         if urls.count == 1 && openIfSingleDirectory {
-            if accessManager.isSandboxed && !accessManager.hasAccess(to: first) {
+            if !accessManager.hasAccess(to: first) {
                 targetCheckURL = first.standardizedFileURL
             } else {
                 let scopes = beginAccessScopes(for: [first])
@@ -684,7 +781,7 @@ final class ExplorerViewModel {
             targetCheckURL = first.deletingLastPathComponent().standardizedFileURL
         }
 
-        if accessManager.isSandboxed && !accessManager.hasAccess(to: targetCheckURL) {
+        if !accessManager.hasAccess(to: targetCheckURL) {
             requestSandboxAccess(
                 for: targetCheckURL,
                 retryAction: .revealURLs(urls, openIfSingleDirectory: openIfSingleDirectory)
@@ -721,6 +818,12 @@ final class ExplorerViewModel {
 
     // MARK: - File Operations & Clipboard
 
+    func openSelectedItems() {
+        let items = selectedItems
+        guard !items.isEmpty else { return }
+        openItems(items)
+    }
+
     func openItems(_ items: [FileItem]) {
         if items.count == 1, let first = items.first, first.isNavigableDirectory {
             navigate(to: first.url)
@@ -745,7 +848,7 @@ final class ExplorerViewModel {
                     undoHistory.record(result.undo)
                 }
                 paneState.selection = [result.newURL.standardizedFileURL]
-                paneState.refresh()
+                refreshCurrentView()
             } catch {
                 reportError(error.localizedDescription)
             }
@@ -847,7 +950,7 @@ final class ExplorerViewModel {
                 let undoOp = try fileOperations.moveToTrash(items: urls)
                 undoHistory.record(undoOp)
                 paneState.selection = []
-                paneState.refresh()
+                refreshCurrentView()
             } catch {
                 reportError(error.localizedDescription)
             }
@@ -885,7 +988,7 @@ final class ExplorerViewModel {
             do {
                 try fileOperations.permanentlyDelete(items: urls)
                 paneState.selection = []
-                paneState.refresh()
+                refreshCurrentView()
             } catch {
                 reportError(error.localizedDescription)
             }
@@ -940,7 +1043,37 @@ final class ExplorerViewModel {
         copyAsPath(urls, style: style)
     }
 
+    func toggleTerminal() {
+        #if DIRECT_BUILD
+        if isTerminalVisible {
+            closeTerminal()
+        } else {
+            isTerminalVisible = true
+            terminalFocusNonce &+= 1
+            terminalController.focusTerminal()
+        }
+        #else
+        openInExternalTerminal(paneState.currentURL)
+        #endif
+    }
+
+    func closeTerminal() {
+        isTerminalVisible = false
+        sharedState.setTerminalFocused(false)
+    }
+
     func openInTerminal(_ url: URL? = nil) {
+        #if DIRECT_BUILD
+        let target = (url ?? paneState.currentURL).standardizedFileURL
+        isTerminalVisible = true
+        terminalController.changeDirectory(to: target)
+        terminalFocusNonce &+= 1
+        #else
+        openInExternalTerminal(url)
+        #endif
+    }
+
+    func openInExternalTerminal(_ url: URL? = nil) {
         let target = (url ?? paneState.currentURL).standardizedFileURL
         let scope = accessManager.beginAccess(to: target)
         withExtendedLifetime(scope) {
@@ -1241,7 +1374,8 @@ final class ExplorerViewModel {
             triggerInlineRenameRequest: { [weak self] url in
                 self?.renameRequestURL = url.standardizedFileURL
             },
-            deleteKeyMovesToTrash: preferences.deleteKeyMovesToTrash
+            deleteKeyMovesToTrash: preferences.deleteKeyMovesToTrash,
+            shortcutStyle: preferences.shortcutStyle
         )
     }
 

@@ -5,6 +5,7 @@ import SwiftUI
 
 struct AddressBarView: View {
     let currentURL: URL
+    var isShowingRecents: Bool = false
     @Binding var isEditing: Bool
     let onNavigateDirectory: (URL) -> Void
     let onRequestSandboxAccess: (URL) -> Void
@@ -14,6 +15,7 @@ struct AddressBarView: View {
     let isNavigableDirectory: (URL) -> Bool
     var hasAccess: ((URL) -> Bool)? = nil
 
+    @Environment(\.appTheme) private var appTheme
     @State private var editText: String = ""
     @State private var suggestions: [URL] = []
     @State private var highlightedIndex: Int? = nil
@@ -22,6 +24,7 @@ struct AddressBarView: View {
     @State private var selectAllNonce: Int = 0
     @State private var errorDismissTask: Task<Void, Never>? = nil
     @State private var isSelectingSuggestion: Bool = false
+    @State private var hasPreparedEditMode: Bool = false
 
     private var segments: [BreadcrumbSegment] {
         BreadcrumbBuilder.build(
@@ -32,13 +35,13 @@ struct AddressBarView: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color(nsColor: .textBackgroundColor))
+            RoundedRectangle(cornerRadius: appTheme.addressBarCornerRadius, style: .continuous)
+                .fill(appTheme.addressBarBackground)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: appTheme.addressBarCornerRadius, style: .continuous)
                         .strokeBorder(
                             isEditing
-                                ? Color.accentColor.opacity(0.85)
+                                ? appTheme.accentColor.opacity(0.85)
                                 : Color(nsColor: .separatorColor).opacity(0.75),
                             lineWidth: isEditing ? 1.5 : 1
                         )
@@ -57,7 +60,9 @@ struct AddressBarView: View {
         }
         .onChange(of: isEditing) { _, nowEditing in
             if nowEditing {
-                prepareEditMode()
+                if !hasPreparedEditMode {
+                    prepareEditMode()
+                }
             } else {
                 cleanupEditMode()
             }
@@ -75,47 +80,55 @@ struct AddressBarView: View {
 
     private var breadcrumbModeContent: some View {
         HStack(spacing: 0) {
-            leadingLocationIcon
-                .padding(.leading, 8)
-                .padding(.trailing, 4)
+            if isShowingRecents {
+                Image(systemName: "clock")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(appTheme.accentColor)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 6)
 
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
-                            BreadcrumbSegmentButton(
-                                title: segment.title,
-                                isLast: index == segments.count - 1
-                            ) {
-                                navigateOrRequestAccess(segment.url)
-                            }
-                            .id(segment.id)
+                Text("Recents")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+            } else {
+                leadingLocationIcon
+                    .padding(.leading, 8)
+                    .padding(.trailing, 4)
 
-                            BreadcrumbChevronMenuButton(
-                                loadSubfolders: { loadSubfolders(segment.url) },
-                                onSelectFolder: { folderURL in
-                                    navigateOrRequestAccess(folderURL)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
+                            ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
+                                BreadcrumbSegmentButton(
+                                    title: segment.title,
+                                    isLast: index == segments.count - 1
+                                ) {
+                                    navigateOrRequestAccess(segment.url)
                                 }
-                            )
-                            .frame(width: 16, height: 22)
+                                .id(segment.id)
+
+                                BreadcrumbChevronMenuButton(
+                                    loadSubfolders: { loadSubfolders(segment.url) },
+                                    onSelectFolder: { folderURL in
+                                        navigateOrRequestAccess(folderURL)
+                                    }
+                                )
+                                .frame(width: 16, height: 22)
+                            }
                         }
+                        .padding(.vertical, 2)
                     }
-                    .padding(.vertical, 2)
-                }
-                .onChange(of: currentURL) { _, _ in
-                    if let lastID = segments.last?.id {
-                        proxy.scrollTo(lastID, anchor: .trailing)
+                    .onChange(of: currentURL) { _, _ in
+                        if let lastID = segments.last?.id {
+                            proxy.scrollTo(lastID, anchor: .trailing)
+                        }
                     }
                 }
             }
 
-            // Clicking trailing empty space enters Windows-style Edit Mode
+            // Trailing empty space inside the clickable bar enters Windows-style Edit Mode
             Color.clear
                 .frame(minWidth: 28, maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    enterEditMode()
-                }
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -133,9 +146,9 @@ struct AddressBarView: View {
             iconName = "folder"
         }
 
-        return Image(systemName: iconName)
+        return Image(systemName: appTheme.sidebarSymbol(for: iconName))
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(appTheme.sidebarIconColor(for: iconName, isSelected: false))
     }
 
     // MARK: - Edit Mode
@@ -166,11 +179,9 @@ struct AddressBarView: View {
                     moveHighlight(delta: 1)
                 },
                 onEndEditing: {
-                    DispatchQueue.main.async {
-                        if !isSelectingSuggestion {
-                            clearError()
-                            isEditing = false
-                        }
+                    if !isSelectingSuggestion {
+                        clearError()
+                        isEditing = false
                     }
                 }
             )
@@ -297,10 +308,13 @@ struct AddressBarView: View {
     // MARK: - Actions & Helpers
 
     private func enterEditMode() {
+        guard !isEditing else { return }
+        prepareEditMode()
         isEditing = true
     }
 
     private func prepareEditMode() {
+        hasPreparedEditMode = true
         clearError()
         editText = currentURL.path(percentEncoded: false)
         selectAllNonce &+= 1
@@ -310,6 +324,7 @@ struct AddressBarView: View {
     }
 
     private func cleanupEditMode() {
+        hasPreparedEditMode = false
         clearError()
         suggestions = []
         highlightedIndex = nil
@@ -596,10 +611,10 @@ private struct PathTextField: NSViewRepresentable {
         field.placeholderString = "Enter path (e.g. ~/Documents, /Volumes)…"
         field.delegate = context.coordinator
         context.coordinator.textField = field
+        context.coordinator.lastSelectAllNonce = selectAllNonce
 
         DispatchQueue.main.async {
-            field.window?.makeFirstResponder(field)
-            field.currentEditor()?.selectAll(nil)
+            Self.focusAndSelectAll(field)
         }
         return field
     }
@@ -617,9 +632,19 @@ private struct PathTextField: NSViewRepresentable {
         if context.coordinator.lastSelectAllNonce != selectAllNonce {
             context.coordinator.lastSelectAllNonce = selectAllNonce
             DispatchQueue.main.async {
-                nsView.window?.makeFirstResponder(nsView)
-                nsView.currentEditor()?.selectAll(nil)
+                Self.focusAndSelectAll(nsView)
             }
+        }
+    }
+
+    @MainActor
+    private static func focusAndSelectAll(_ field: NSTextField) {
+        guard let window = field.window else { return }
+        if let editor = field.currentEditor() {
+            editor.selectAll(nil)
+        } else {
+            window.makeFirstResponder(field)
+            field.currentEditor()?.selectAll(nil)
         }
     }
 
@@ -642,7 +667,12 @@ private struct PathTextField: NSViewRepresentable {
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
-            parent.onEndEditing()
+            let field = textField
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                guard field?.currentEditor() == nil else { return }
+                self.parent.onEndEditing()
+            }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

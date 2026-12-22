@@ -56,4 +56,43 @@ public struct DirectoryLoader: Sendable {
             )
         }
     }
+
+    public static func loadItem(at rawURL: URL) -> FileItem? {
+        let standardized = rawURL.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: standardized.path(percentEncoded: false)) else {
+            return nil
+        }
+
+        let statKeySet = Set(statKeys)
+        let values = try? standardized.resourceValues(forKeys: statKeySet)
+        let kindValues = try? standardized.resourceValues(forKeys: [.localizedTypeDescriptionKey])
+        var tagURL = URL(fileURLWithPath: standardized.path(percentEncoded: false))
+        tagURL.removeCachedResourceValue(forKey: .tagNamesKey)
+        let rawTags = (try? tagURL.resourceValues(forKeys: [.tagNamesKey]))?.tagNames ?? []
+        let isDirectory = values?.isDirectory ?? standardized.hasDirectoryPath
+        let isPackage = values?.isPackage ?? false
+        let isHidden = values?.isHidden ?? standardized.lastPathComponent.hasPrefix(".")
+        let isSymlink = values?.isSymbolicLink ?? false
+        let size: Int64? = (isDirectory && !isPackage) ? nil : values?.fileSize.map(Int64.init)
+        let modifiedDate = values?.contentModificationDate
+        let kindDescription = kindValues?.localizedTypeDescription ?? (isDirectory ? "Folder" : "Document")
+        let tags = FinderTag.from(finderTagNames: rawTags)
+        let name = standardized.lastPathComponent
+        let normalizedURL = standardized.deletingLastPathComponent()
+            .appendingPathComponent(name, isDirectory: isDirectory)
+            .standardizedFileURL
+
+        return FileItem(
+            url: normalizedURL,
+            name: name,
+            isDirectory: isDirectory,
+            isPackage: isPackage,
+            isHidden: isHidden,
+            isSymlink: isSymlink,
+            size: size,
+            modifiedDate: modifiedDate,
+            kindDescription: kindDescription,
+            tags: tags
+        )
+    }
 }

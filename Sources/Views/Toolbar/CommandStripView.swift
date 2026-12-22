@@ -28,6 +28,9 @@ struct CommandStripView: View {
     @Binding var sortSpec: SortSpec
     @Binding var viewMode: ViewMode
     let showHiddenFiles: Bool
+    var isVirtualFolder: Bool = false
+    var isPreviewPaneVisible: Bool = false
+    var shortcutStyle: ShortcutStyle = .macOS
     var operationProgress: OperationProgressSummary? = nil
 
     let onCreateNewFolder: () -> Void
@@ -39,8 +42,10 @@ struct CommandStripView: View {
     let onShare: (NSView?) -> Void
     let onTrash: () -> Void
     let onToggleHiddenFiles: () -> Void
+    var onTogglePreviewPane: (() -> Void)? = nil
     var onCancelOperation: (() -> Void)? = nil
 
+    @Environment(\.appTheme) private var appTheme
     @State private var showOperationPopover = false
     @State private var shareAnchorView: NSView? = nil
 
@@ -79,6 +84,7 @@ struct CommandStripView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .disabled(isVirtualFolder)
             .help("Create a new folder or file")
 
             stripDivider
@@ -101,7 +107,7 @@ struct CommandStripView: View {
             CommandStripButton(
                 systemImage: "doc.on.clipboard",
                 help: "Paste (⌘V)",
-                isDisabled: !hasPasteableFiles,
+                isDisabled: !hasPasteableFiles || isVirtualFolder,
                 action: onPaste
             )
 
@@ -109,7 +115,7 @@ struct CommandStripView: View {
 
             CommandStripButton(
                 systemImage: "pencil",
-                help: "Rename (F2)",
+                help: "Rename (\(shortcutStyle.renameHint))",
                 isDisabled: selectionCount != 1,
                 action: onRename
             )
@@ -275,10 +281,20 @@ struct CommandStripView: View {
                 isActive: showHiddenFiles,
                 action: onToggleHiddenFiles
             )
+
+            // Right-side Preview Pane toggle
+            if let onTogglePreviewPane {
+                CommandStripButton(
+                    systemImage: "sidebar.right",
+                    help: isPreviewPaneVisible ? "Hide Preview Pane (⌘⇧P)" : "Show Preview Pane (⌘⇧P)",
+                    isActive: isPreviewPaneVisible,
+                    action: onTogglePreviewPane
+                )
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .background(appTheme.commandStripBackground)
         .onChange(of: operationProgress != nil) { wasActive, isActive in
             if !wasActive && isActive {
                 showOperationPopover = true
@@ -320,6 +336,7 @@ private struct CommandStripButton: View {
     var isActive: Bool = false
     let action: () -> Void
 
+    @Environment(\.appTheme) private var appTheme
     @State private var isHovering = false
 
     var body: some View {
@@ -329,15 +346,15 @@ private struct CommandStripButton: View {
                 .foregroundStyle(
                     isDisabled
                         ? Color.secondary.opacity(0.38)
-                        : (isActive ? Color.accentColor : Color.primary.opacity(0.85))
+                        : (isActive ? appTheme.accentColor : Color.primary.opacity(0.85))
                 )
                 .frame(width: 26, height: 24)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: appTheme.controlCornerRadius, style: .continuous)
                         .fill(
                             isActive
-                                ? Color.accentColor.opacity(0.14)
-                                : (isHovering && !isDisabled ? Color.primary.opacity(0.08) : Color.clear)
+                                ? appTheme.selectionFill
+                                : (isHovering && !isDisabled ? appTheme.hoverFill : Color.clear)
                         )
                 )
         }

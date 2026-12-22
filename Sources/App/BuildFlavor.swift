@@ -15,7 +15,17 @@ enum BuildFlavor {
         #if APPSTORE_BUILD
         return SandboxedAccessManager()
         #else
-        return DirectAccessManager()
+        let home = realUserHomeDirectoryURL
+        let protectedRoots = [
+            home.appendingPathComponent("Desktop", isDirectory: true),
+            home.appendingPathComponent("Documents", isDirectory: true),
+            home.appendingPathComponent("Downloads", isDirectory: true),
+            home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+        ]
+        return DirectAccessManager(
+            protectedRoots: protectedRoots,
+            protectExternalVolumes: true
+        )
         #endif
     }
 
