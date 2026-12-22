@@ -14,3 +14,9 @@ build/
 
 # macOS
 .DS_Store
+
+# Local Apple signing & release config (never commit personal Team IDs or credentials)
+Config/Local.xcconfig
+.env.release.local
+Sources/Resources/ExportOptions-*.plist
+!Sources/Resources/ExportOptions-*.plist.example

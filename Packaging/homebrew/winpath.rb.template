@@ -1,0 +1,19 @@
+cask "winpath" do
+  version "__VERSION__"
+  sha256 "__SHA256__"
+
+  url "https://github.com/sonnyphamcodelink/WinPath/releases/download/v#{version}/WinPath-#{version}.dmg"
+  name "WinPath"
+  desc "Windows Explorer-style native file manager for macOS"
+  homepage "https://github.com/sonnyphamcodelink/WinPath"
+
+  depends_on macos: ">= :sonoma"
+
+  app "WinPath.app"
+
+  zap trash: [
+    "~/Library/Application Support/WinPath",
+    "~/Library/Preferences/com.sonnypham.WinPath.plist",
+    "~/Library/Saved Application State/com.sonnypham.WinPath.savedState",
+  ]
+end

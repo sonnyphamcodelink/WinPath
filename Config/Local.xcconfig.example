@@ -1,0 +1,6 @@
+// Copy this file to Config/Local.xcconfig (gitignored) to enable
+// automatic signing for Mac App Store Release builds and archives.
+
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = Apple Development
