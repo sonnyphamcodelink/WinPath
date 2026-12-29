@@ -4,10 +4,10 @@ cask "winpath" do
 
   url "https://github.com/sonnyphamcodelink/WinPath/releases/download/v#{version}/WinPath-#{version}.dmg"
   name "WinPath"
-  desc "Windows Explorer-style native file manager for macOS"
+  desc "Windows Explorer-style native file manager"
   homepage "https://github.com/sonnyphamcodelink/WinPath"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "WinPath.app"
 

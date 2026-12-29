@@ -208,12 +208,18 @@ codesign --verify --deep --strict --verbose=2 "$APP_DST"
 
 echo "==> Creating DMG at $DMG_PATH"
 ln -s /Applications "$DMG_STAGE/Applications"
-hdiutil create \
-  -volname "WinPath" \
-  -srcfolder "$DMG_STAGE" \
-  -ov \
-  -format UDZO \
-  "$DMG_PATH"
+# Prefer `diskutil image create`: `hdiutil create -srcfolder` is deprecated on newer
+# macOS and can fail with "Resource busy" when it cannot unmount its temporary volume.
+if diskutil image create from --help >/dev/null 2>&1; then
+  diskutil image create from --format UDZO --volumeName "WinPath" "$DMG_STAGE" "$DMG_PATH"
+else
+  hdiutil create \
+    -volname "WinPath" \
+    -srcfolder "$DMG_STAGE" \
+    -ov \
+    -format UDZO \
+    "$DMG_PATH"
+fi
 
 codesign --force --timestamp --sign "$DEVELOPER_ID_IDENTITY" "$DMG_PATH"
 
