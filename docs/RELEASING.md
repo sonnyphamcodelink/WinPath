@@ -45,10 +45,7 @@ gh repo create sonnyphamcodelink/homebrew-tap --public --clone
 Once `Casks/winpath.rb` is pushed to that repository, users can install WinPath with:
 
 ```bash
-brew tap sonnyphamcodelink/tap
-brew install --cask winpath
-# or in one command:
-brew install --cask sonnyphamcodelink/tap/winpath
+brew install sonnyphamcodelink/tap/winpath
 ```
 
 ## 2. Cutting a Direct Release

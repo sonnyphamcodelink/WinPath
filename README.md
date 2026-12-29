@@ -32,14 +32,7 @@ A native macOS file manager built with SwiftUI and AppKit, bringing Windows Expl
 ### Homebrew (Direct Build)
 
 ```bash
-brew tap sonnyphamcodelink/tap
-brew install --cask winpath
-```
-
-Or in a single command:
-
-```bash
-brew install --cask sonnyphamcodelink/tap/winpath
+brew install sonnyphamcodelink/tap/winpath
 ```
 
 ### Direct Download
