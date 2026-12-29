@@ -20,3 +20,5 @@ Config/Local.xcconfig
 .env.release.local
 Sources/Resources/ExportOptions-*.plist
 !Sources/Resources/ExportOptions-*.plist.example
+
+docs/appstore-screenshots/*

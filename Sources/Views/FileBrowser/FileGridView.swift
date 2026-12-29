@@ -78,6 +78,8 @@ struct FileGridView: NSViewRepresentable {
 
         private var items: [FileItem] = []
         private var urlToIndex: [String: Int] = [:]
+        private var syncedSelectionPaths: Set<String> = []
+        private var hasDeferredReload = false
         private var cutPaths: Set<String> = []
         private var lastIconSize: Double = 0
         private var lastThemeStyle: AppThemeStyle?
@@ -110,14 +112,15 @@ struct FileGridView: NSViewRepresentable {
             }
 
             let canonicalCut = Set(newParent.cutURLs.map(\.canonicalFilePath))
-            let itemsChanged = oldItems != newParent.items
+            let change = ItemListChange(from: oldItems, to: newParent.items, renaming: renamingItem?.url)
+            hasDeferredReload = change == .afterRename
             let cutChanged = oldCutPaths != canonicalCut
             let themeChanged = lastThemeStyle != newParent.themeStyle
             if themeChanged {
                 lastThemeStyle = newParent.themeStyle
             }
 
-            if itemsChanged || themeChanged {
+            if change == .all || (themeChanged && change != .afterRename) {
                 items = newParent.items
                 var map: [String: Int] = [:]
                 map.reserveCapacity(items.count)
@@ -127,6 +130,12 @@ struct FileGridView: NSViewRepresentable {
                 urlToIndex = map
                 cutPaths = canonicalCut
                 collectionView.reloadData()
+            } else if case let .rows(changedRows) = change {
+                items = newParent.items
+                cutPaths = canonicalCut
+                // Reconfiguring visible cells, unlike reloading them, keeps a rename in progress.
+                let cutRows = oldCutPaths.symmetricDifference(canonicalCut).compactMap { urlToIndex[$0] }
+                reconfigureVisibleItems(at: changedRows.union(IndexSet(cutRows)), in: collectionView, iconSize: clampedIconSize)
             } else if cutChanged {
                 cutPaths = canonicalCut
                 let changedPaths = oldCutPaths.symmetricDifference(canonicalCut)
@@ -140,13 +149,7 @@ struct FileGridView: NSViewRepresentable {
                     collectionView.reloadItems(at: indexPaths)
                 }
             } else if iconSizeChanged {
-                for visibleItem in collectionView.visibleItems() {
-                    if let gridItem = visibleItem as? FileGridItemView,
-                       let indexPath = collectionView.indexPath(for: gridItem),
-                       indexPath.item < items.count {
-                        configure(gridItem: gridItem, with: items[indexPath.item], iconSize: clampedIconSize)
-                    }
-                }
+                reconfigureVisibleItems(at: IndexSet(items.indices), in: collectionView, iconSize: clampedIconSize)
             }
 
             syncSelection(newParent.selection, on: collectionView)
@@ -167,6 +170,21 @@ struct FileGridView: NSViewRepresentable {
             return NSSize(width: width, height: height)
         }
 
+        private func reconfigureVisibleItems(
+            at indexes: IndexSet,
+            in collectionView: NSCollectionView,
+            iconSize: Double
+        ) {
+            for visibleItem in collectionView.visibleItems() {
+                if let gridItem = visibleItem as? FileGridItemView,
+                   let indexPath = collectionView.indexPath(for: gridItem),
+                   indexes.contains(indexPath.item),
+                   indexPath.item < items.count {
+                    configure(gridItem: gridItem, with: items[indexPath.item], iconSize: iconSize)
+                }
+            }
+        }
+
         private func syncSelection(_ selection: Set<URL>, on collectionView: NSCollectionView) {
             var desired = Set<IndexPath>()
             for url in selection {
@@ -175,11 +193,16 @@ struct FileGridView: NSViewRepresentable {
                 }
             }
 
+            // Scroll to the selection only when it changes, not when a reload moves or clears it.
+            let selectedPaths = Set(desired.map { items[$0.item].url.canonicalFilePath })
+            let selectionChanged = selectedPaths != syncedSelectionPaths
+            syncedSelectionPaths = selectedPaths
+
             if collectionView.selectionIndexPaths != desired {
                 isUpdatingSelection = true
                 collectionView.selectionIndexPaths = desired
                 isUpdatingSelection = false
-                if let firstPath = desired.sorted().first {
+                if selectionChanged, let firstPath = desired.sorted().first {
                     collectionView.scrollToItems(
                         at: [firstPath],
                         scrollPosition: [.nearestVerticalEdge, .nearestHorizontalEdge]
@@ -429,6 +452,14 @@ struct FileGridView: NSViewRepresentable {
 
             if let collectionView {
                 collectionView.window?.makeFirstResponder(collectionView)
+            }
+
+            if hasDeferredReload {
+                hasDeferredReload = false
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let collectionView = self.collectionView else { return }
+                    self.update(from: self.parent, collectionView: collectionView)
+                }
             }
         }
 

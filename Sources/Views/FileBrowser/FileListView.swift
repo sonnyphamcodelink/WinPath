@@ -127,6 +127,8 @@ struct FileListView: NSViewRepresentable {
 
         private var items: [FileItem] = []
         private var urlToRow: [String: Int] = [:]
+        private var syncedSelectionPaths: Set<String> = []
+        private var hasDeferredReload = false
         private var cutPaths: Set<String> = []
         private var lastSortSpec: SortSpec?
         private var lastThemeStyle: AppThemeStyle?
@@ -168,7 +170,8 @@ struct FileListView: NSViewRepresentable {
             self.parent = newParent
 
             let canonicalCut = Set(newParent.cutURLs.map(\.canonicalFilePath))
-            let itemsChanged = oldItems != newParent.items
+            let change = ItemListChange(from: oldItems, to: newParent.items, renaming: renamingItem?.url)
+            hasDeferredReload = change == .afterRename
             let cutChanged = oldCutPaths != canonicalCut
             let clampedIconSize = AppPreferences.clampListIconSize(newParent.iconSize)
             let iconSizeChanged = abs(clampedIconSize - lastIconSize) > 0.25
@@ -180,7 +183,7 @@ struct FileListView: NSViewRepresentable {
                 iconCache.removeAllObjects()
             }
 
-            if itemsChanged || themeChanged || iconSizeChanged {
+            if change == .all || ((themeChanged || iconSizeChanged) && change != .afterRename) {
                 items = newParent.items
                 var map: [String: Int] = [:]
                 map.reserveCapacity(items.count)
@@ -190,6 +193,10 @@ struct FileListView: NSViewRepresentable {
                 urlToRow = map
                 cutPaths = canonicalCut
                 tableView.reloadData()
+            } else if case let .rows(rowIndexes) = change {
+                items = newParent.items
+                cutPaths = canonicalCut
+                reloadDetails(of: rowIndexes.union(rows(for: oldCutPaths.symmetricDifference(canonicalCut))), on: tableView)
             } else if cutChanged {
                 cutPaths = canonicalCut
                 let changedPaths = oldCutPaths.symmetricDifference(canonicalCut)
@@ -218,6 +225,42 @@ struct FileListView: NSViewRepresentable {
             }
         }
 
+        private func rows(for paths: Set<String>) -> IndexSet {
+            IndexSet(paths.compactMap { urlToRow[$0] })
+        }
+
+        /// Refreshes rows in place. AppKit ends an inline rename if any cell of its row is reloaded,
+        /// so that row's detail cells are updated directly and its name cell is left alone.
+        private func reloadDetails(of rowIndexes: IndexSet, on tableView: NSTableView) {
+            var others = rowIndexes
+            if let renamingURL = renamingItem?.url,
+               let renamingRow = urlToRow[renamingURL.canonicalFilePath],
+               others.remove(renamingRow) != nil {
+                let item = items[renamingRow]
+                let alpha: CGFloat = cutPaths.contains(item.url.canonicalFilePath) ? 0.5 : 1.0
+                for (index, column) in tableView.tableColumns.enumerated() {
+                    let cell = tableView.view(atColumn: index, row: renamingRow, makeIfNecessary: false)
+                    (cell as? FileTextCellView)?.configure(text: detailText(for: item, column: column.identifier), alpha: alpha)
+                }
+            }
+            tableView.reloadData(
+                forRowIndexes: others,
+                columnIndexes: IndexSet(integersIn: 0..<tableView.numberOfColumns)
+            )
+        }
+
+        private func detailText(for item: FileItem, column: NSUserInterfaceItemIdentifier) -> String {
+            switch column {
+            case ColumnID.dateModified:
+                return item.modifiedDate.map { Self.dateFormatter.string(from: $0) } ?? "--"
+            case ColumnID.size:
+                guard !item.isNavigableDirectory, let size = item.size else { return "--" }
+                return Self.byteFormatter.string(fromByteCount: size)
+            default:
+                return item.kindDescription
+            }
+        }
+
         private func syncSelection(_ selection: Set<URL>, on tableView: NSTableView) {
             var desiredIndexes = IndexSet()
             for url in selection {
@@ -226,11 +269,16 @@ struct FileListView: NSViewRepresentable {
                 }
             }
 
+            // Scroll to the selection only when it changes, not when a reload moves its rows.
+            let selectedPaths = Set(desiredIndexes.map { items[$0].url.canonicalFilePath })
+            let selectionChanged = selectedPaths != syncedSelectionPaths
+            syncedSelectionPaths = selectedPaths
+
             if tableView.selectedRowIndexes != desiredIndexes {
                 isUpdatingSelection = true
                 tableView.selectRowIndexes(desiredIndexes, byExtendingSelection: false)
                 isUpdatingSelection = false
-                if let firstRow = desiredIndexes.first {
+                if selectionChanged, let firstRow = desiredIndexes.first {
                     tableView.scrollRowToVisible(firstRow)
                 }
             }
@@ -313,28 +361,19 @@ struct FileListView: NSViewRepresentable {
             case ColumnID.dateModified:
                 let cell = (tableView.makeView(withIdentifier: ColumnID.dateModified, owner: self) as? FileTextCellView)
                     ?? FileTextCellView(identifier: ColumnID.dateModified, alignment: .left)
-                let text = item.modifiedDate.map { Self.dateFormatter.string(from: $0) } ?? "--"
-                cell.configure(text: text, alpha: alpha)
+                cell.configure(text: detailText(for: item, column: columnID), alpha: alpha)
                 return cell
 
             case ColumnID.size:
                 let cell = (tableView.makeView(withIdentifier: ColumnID.size, owner: self) as? FileTextCellView)
                     ?? FileTextCellView(identifier: ColumnID.size, alignment: .right)
-                let text: String
-                if item.isNavigableDirectory {
-                    text = "--"
-                } else if let size = item.size {
-                    text = Self.byteFormatter.string(fromByteCount: size)
-                } else {
-                    text = "--"
-                }
-                cell.configure(text: text, alpha: alpha)
+                cell.configure(text: detailText(for: item, column: columnID), alpha: alpha)
                 return cell
 
             case ColumnID.kind:
                 let cell = (tableView.makeView(withIdentifier: ColumnID.kind, owner: self) as? FileTextCellView)
                     ?? FileTextCellView(identifier: ColumnID.kind, alignment: .left)
-                cell.configure(text: item.kindDescription, alpha: alpha)
+                cell.configure(text: detailText(for: item, column: columnID), alpha: alpha)
                 return cell
 
             default:
@@ -495,6 +534,14 @@ struct FileListView: NSViewRepresentable {
 
             if let tableView {
                 tableView.window?.makeFirstResponder(tableView)
+            }
+
+            if hasDeferredReload {
+                hasDeferredReload = false
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let tableView = self.tableView else { return }
+                    self.update(from: self.parent, tableView: tableView)
+                }
             }
         }
 

@@ -2,6 +2,10 @@
 
 A native macOS file manager built with SwiftUI and AppKit, bringing Windows Explorer-style path navigation, dual-flavor distribution, and developer-friendly workflows to macOS 14+.
 
+<p align="center">
+  <img src="docs/screenshots/path-bar-preview.png" alt="WinPath main window with breadcrumb path bar, sidebar, file list, and preview pane" width="900">
+</p>
+
 > **License Notice (Source-Available / Non-Commercial):** WinPath's source code is publicly available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You are welcome to fork, customize, learn from, and use it freely for **personal, non-commercial, or educational purposes**. Commercial use or selling WinPath (or derivative products) is **not permitted** without written permission from the author.
 
 ## Features
@@ -14,6 +18,14 @@ A native macOS file manager built with SwiftUI and AppKit, bringing Windows Expl
 - **Themes & Appearance:** Light, Dark, and custom appearance presets, plus optional Launch at Login.
 - **Finder & macOS Integration:** Finder Sync Extension (*Show in WinPath* in Finder toolbar/context menu), macOS Services (*Show in WinPath* / *Show Path in WinPath*), and `winpath://` URL scheme support.
 - **100% Private & Offline:** No analytics, no telemetry, no network calls. See [PRIVACY.md](PRIVACY.md).
+
+## Screenshots
+
+| Editable address bar (`⌘L`) | Windows theme, grid view |
+|:---:|:---:|
+| <img src="docs/screenshots/editable-address-bar.png" alt="Address bar switched to an editable path field" width="440"> | <img src="docs/screenshots/windows-theme-grid.png" alt="Grid view with the Windows theme and an image in the preview pane" width="440"> |
+| **Dark mode and folder filter (`⌘F`)** | **Ubuntu theme, cut and paste** |
+| <img src="docs/screenshots/dark-mode-filter.png" alt="Dark mode with the folder filter bar open" width="440"> | <img src="docs/screenshots/ubuntu-theme-cut-paste.png" alt="List view with the Ubuntu theme and a cut file shown dimmed" width="440"> |
 
 ## Installation
 

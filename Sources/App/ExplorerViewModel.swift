@@ -52,14 +52,11 @@ final class SharedAppState {
         accessRevision &+= 1
     }
 
-    func setTerminalFocused(_ focused: Bool) {
-        if isTerminalFocused != focused {
-            isTerminalFocused = focused
-        }
-    }
-
+    /// Re-reads focus from the key window. Focus is never cached from individual events, because the
+    /// first responder does not change (and so sends nothing) when the app or a window regains key status.
     func refreshTextEditingState() {
-        let textView = NSApp.keyWindow?.firstResponder as? NSTextView
+        let firstResponder = NSApp.keyWindow?.firstResponder
+        let textView = firstResponder as? NSTextView
         let isText = textView != nil
         let isEditable = textView?.isEditable == true
         if isEditingText != isText {
@@ -68,8 +65,9 @@ final class SharedAppState {
         if isEditingEditableText != isEditable {
             isEditingEditableText = isEditable
         }
-        if (isText || NSApp.keyWindow == nil) && isTerminalFocused {
-            isTerminalFocused = false
+        let isTerminal = EmbeddedTerminalController.isTerminalResponder(firstResponder)
+        if isTerminalFocused != isTerminal {
+            isTerminalFocused = isTerminal
         }
     }
 
@@ -213,8 +211,11 @@ final class ExplorerViewModel {
             accessManager: manager,
             homeDirectory: homeURL
         )
-        self.terminalController.onFocusChange = { [weak sharedState] focused in
-            sharedState?.setTerminalFocused(focused)
+        self.terminalController.onFocusChange = { [weak sharedState] in
+            // Deferred so a terminal being removed has already given up first responder.
+            Task { @MainActor in
+                sharedState?.refreshTextEditingState()
+            }
         }
         self.terminalController.onRequestHide = { [weak self] in
             self?.closeTerminal()
@@ -1059,7 +1060,6 @@ final class ExplorerViewModel {
 
     func closeTerminal() {
         isTerminalVisible = false
-        sharedState.setTerminalFocused(false)
     }
 
     func openInTerminal(_ url: URL? = nil) {

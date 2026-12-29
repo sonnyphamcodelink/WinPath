@@ -159,7 +159,7 @@ struct TerminalStylingConfig: Equatable, Sendable {
 @MainActor
 final class TerminalContainerView: NSView {
     let terminalView: LocalProcessTerminalView
-    var onFocusChange: ((Bool) -> Void)?
+    var onFocusChange: (() -> Void)?
 
     private var firstResponderObservation: NSKeyValueObservation?
 
@@ -187,14 +187,13 @@ final class TerminalContainerView: NSView {
         firstResponderObservation = nil
 
         guard let window else {
-            onFocusChange?(false)
+            onFocusChange?()
             return
         }
 
-        firstResponderObservation = window.observe(\.firstResponder, options: [.initial, .new]) { [weak self] observedWindow, _ in
+        firstResponderObservation = window.observe(\.firstResponder, options: [.initial, .new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.onFocusChange?(observedWindow.firstResponder === self.terminalView)
+                self?.onFocusChange?()
             }
         }
     }
@@ -213,7 +212,7 @@ final class TerminalTabSession: NSObject, Identifiable, LocalProcessTerminalView
     private(set) var launchError: String? = nil
 
     @ObservationIgnored let containerView: TerminalContainerView
-    @ObservationIgnored var onFocusChange: ((Bool) -> Void)?
+    @ObservationIgnored var onFocusChange: (() -> Void)?
 
     var terminalView: LocalProcessTerminalView {
         containerView.terminalView
@@ -223,8 +222,8 @@ final class TerminalTabSession: NSObject, Identifiable, LocalProcessTerminalView
         self.containerView = TerminalContainerView(frame: NSRect(x: 0, y: 0, width: 640, height: 220))
         super.init()
         self.containerView.terminalView.processDelegate = self
-        self.containerView.onFocusChange = { [weak self] focused in
-            self?.onFocusChange?(focused)
+        self.containerView.onFocusChange = { [weak self] in
+            self?.onFocusChange?()
         }
     }
 
@@ -319,7 +318,7 @@ final class TerminalTabSession: NSObject, Identifiable, LocalProcessTerminalView
             terminalView.terminate()
         }
         isRunning = false
-        onFocusChange?(false)
+        onFocusChange?()
     }
 
     // MARK: - LocalProcessTerminalViewDelegate
@@ -404,9 +403,13 @@ final class EmbeddedTerminalController {
     private(set) var tabs: [TerminalTabSession] = []
     var activeTabID: UUID? = nil
 
-    @ObservationIgnored var onFocusChange: ((Bool) -> Void)?
+    @ObservationIgnored var onFocusChange: (() -> Void)?
     @ObservationIgnored var onRequestHide: (() -> Void)?
     @ObservationIgnored private var pendingInitialDirectory: URL? = nil
+
+    static func isTerminalResponder(_ responder: NSResponder?) -> Bool {
+        responder is LocalProcessTerminalView
+    }
 
     var activeTab: TerminalTabSession? {
         if let activeTabID, let match = tabs.first(where: { $0.id == activeTabID }) {
@@ -437,8 +440,8 @@ final class EmbeddedTerminalController {
         systemColorScheme: ColorScheme
     ) -> TerminalTabSession {
         let session = TerminalTabSession()
-        session.onFocusChange = { [weak self] focused in
-            self?.onFocusChange?(focused)
+        session.onFocusChange = { [weak self] in
+            self?.onFocusChange?()
         }
         session.applyStyling(styling, systemColorScheme: systemColorScheme)
         session.startShell(in: directory)
@@ -461,7 +464,7 @@ final class EmbeddedTerminalController {
 
         if tabs.isEmpty {
             activeTabID = nil
-            onFocusChange?(false)
+            onFocusChange?()
             onRequestHide?()
         } else if activeTabID == id {
             let nextIndex = min(index, tabs.count - 1)
@@ -503,7 +506,7 @@ final class EmbeddedTerminalController {
         }
         tabs.removeAll()
         activeTabID = nil
-        onFocusChange?(false)
+        onFocusChange?()
     }
 }
 
@@ -783,7 +786,7 @@ struct EmbeddedTerminalPanelView: View {
 
             HStack(spacing: 2) {
                 TerminalHeaderIconButton(
-                    systemImage: "sparkles",
+                    systemImage: "eraser",
                     help: "Clear Terminal"
                 ) {
                     controller.clearActiveTab()
@@ -938,8 +941,9 @@ private struct TerminalHeaderIconButton: View {
 @MainActor
 @Observable
 final class EmbeddedTerminalController {
-    var onFocusChange: ((Bool) -> Void)?
+    var onFocusChange: (() -> Void)?
     var onRequestHide: (() -> Void)?
+    static func isTerminalResponder(_ responder: NSResponder?) -> Bool { false }
     func changeDirectory(to directory: URL) {}
     func focusTerminal() {}
     func terminate() {}

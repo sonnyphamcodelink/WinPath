@@ -60,6 +60,79 @@ final class PaneStateTests: XCTestCase {
     }
 
     @MainActor
+    func testPaneShowsFileAddedByAnotherProcess() async throws {
+        let pane = PaneState(initialURL: tempRoot)
+
+        try Data("a".utf8).write(to: tempRoot.appendingPathComponent("added.txt"))
+
+        try await waitForNames(["added.txt"], in: pane)
+    }
+
+    @MainActor
+    func testPaneKeepsWatchingAfterFolderIsDeletedAndRecreated() async throws {
+        let folder = tempRoot.appendingPathComponent("release", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pane = PaneState(initialURL: folder)
+
+        try FileManager.default.removeItem(at: folder)
+        try await Task.sleep(for: .milliseconds(600))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: folder.appendingPathComponent("rebuilt.txt"))
+
+        try await waitForNames(["rebuilt.txt"], in: pane)
+    }
+
+    @MainActor
+    func testPaneKeepsWatchingWhenFolderIsReplacedImmediately() async throws {
+        let folder = tempRoot.appendingPathComponent("release", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pane = PaneState(initialURL: folder)
+
+        // Same as a build script doing `rm -rf release && mkdir release`.
+        try FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try await Task.sleep(for: .milliseconds(600))
+        try Data("a".utf8).write(to: folder.appendingPathComponent("rebuilt.txt"))
+
+        try await waitForNames(["rebuilt.txt"], in: pane)
+    }
+
+    @MainActor
+    func testPaneUpdatesSizeWhileExistingFileIsBeingWritten() async throws {
+        let download = tempRoot.appendingPathComponent("download.bin")
+        try Data("a".utf8).write(to: download)
+        let pane = PaneState(initialURL: tempRoot)
+        XCTAssertEqual(pane.displayedItems.first?.size, 1)
+        try await Task.sleep(for: .milliseconds(300))
+
+        // Appending to an existing file changes no directory entry.
+        let handle = try FileHandle(forWritingTo: download)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("bcd".utf8))
+
+        let deadline = ContinuousClock.now + .seconds(4)
+        while pane.displayedItems.first?.size != 4, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(pane.displayedItems.first?.size, 4)
+    }
+
+    @MainActor
+    private func waitForNames(
+        _ expected: [String],
+        in pane: PaneState,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while pane.displayedItems.map(\.name) != expected, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(pane.displayedItems.map(\.name), expected, file: file, line: line)
+    }
+
+    @MainActor
     func testQuickFilterTagFilterAndHiddenFiles() throws {
         let alphaURL = tempRoot.appendingPathComponent("Alpha.txt")
         let betaURL = tempRoot.appendingPathComponent("betaReport.md")
