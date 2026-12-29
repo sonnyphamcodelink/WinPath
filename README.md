@@ -21,6 +21,10 @@ A native macOS file manager built with SwiftUI and AppKit, bringing Windows Expl
 
 ## Screenshots
 
+<p align="center">
+  <img src="docs/screenshots/embedded-terminal.png" alt="WinPath with the embedded terminal panel open below the file list, running git commands in the current folder" width="900">
+</p>
+
 | Editable address bar (`⌘L`) | Windows theme, grid view |
 |:---:|:---:|
 | <img src="docs/screenshots/editable-address-bar.png" alt="Address bar switched to an editable path field" width="440"> | <img src="docs/screenshots/windows-theme-grid.png" alt="Grid view with the Windows theme and an image in the preview pane" width="440"> |
